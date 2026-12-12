@@ -40,7 +40,7 @@ func (n *Network) withReadTarget(scope, instance string, fn func(specs *spec.Ove
 	case spec.ScopeZone:
 		z, ok := n.loader.Zone(instance)
 		if !ok {
-			return &newtronErrors{notFound: true, resource: "zone", id: instance}
+			return &util.NotFoundError{Resource: "zone", Name: instance}
 		}
 		return fn(&z.OverridableSpecs)
 	case spec.ScopeNode:
@@ -50,7 +50,7 @@ func (n *Network) withReadTarget(scope, instance string, fn func(specs *spec.Ove
 		}
 		return fn(&nodeSpec.OverridableSpecs)
 	default:
-		return &newtronErrors{notFound: true, resource: "scope", id: scope}
+		return &util.NotFoundError{Resource: "scope", Name: scope}
 	}
 }
 

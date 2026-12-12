@@ -196,8 +196,10 @@ Spec-to-device delivery is via `POST /newtron/v1/networks/{n}/nodes/{d}/intent/r
 accepts three operable kinds — physical ports (`EthernetN`), LAGs
 (`PortChannelN`), and IRBs (`VlanN`, the VLAN's L3 interface) — and every
 forward operation is gated by the interface kind's capabilities before any
-write logic runs. A refused cell returns 4xx with a precondition error that
-names the missing capability, or redirects to the designed authoring path.
+write logic runs. A refused cell returns 409 with a precondition error that
+names the missing capability, or redirects to the designed authoring path. An
+interface the device does not have is a 404, on every route under
+`/interfaces/{name}`.
 
 | Capability | Ethernet | PortChannel | IRB (VlanN) |
 |---|---|---|---|
@@ -270,21 +272,41 @@ must be valid JSON. Endpoints that take no body accept an empty body or no body.
 |------|---------|------|
 | 200 | Success | Reads, updates, deletes |
 | 201 | Created | Resource creation (VLAN, VRF, ACL, service spec, etc.) |
-| 400 | Bad Request | Invalid JSON, missing required fields, invalid parameter values |
-| 404 | Not Found | Network not registered, device/resource not found |
-| 409 | Conflict | Network already registered, post-Apply verification failed, conflicting reference on delete (cascade-refusal) |
-| 500 | Internal Error | Unexpected server errors, SSH/Redis failures |
+| 400 | Bad Request | Invalid JSON, a missing required field, an invalid value, a spec reference that does not resolve |
+| 403 | Forbidden | The caller lacks the permission (authorization enforced) |
+| 404 | Not Found | The network, node, or resource the URL names does not exist — for a read or a write |
+| 409 | Conflict | The current state refuses the request (see below); post-Apply verification failed; write control held by another caller |
+| 500 | Internal Error | Unexpected server errors, SSH/Redis failures, a corrupt intent record; the drift guard refusing a write to a device that has drifted from its intents (reconcile first) |
 | 504 | Gateway Timeout | Request context deadline exceeded (device unreachable) |
 
-The mapping from Go error types to HTTP status codes:
+**The current state refuses the request, 409.** Two kinds of refusal answer
+409, with different error types so a client can tell them apart:
+
+- **Precondition** — something the request needs is missing or in the wrong
+  state: a VLAN, VRF, ACL rule, peer, or binding the request names that the
+  device does not hold; an interface that is a LAG member or already carries a
+  service; a node-spec value the operation needs and the node lacks.
+- **Conflict** — the target exists but is still in use: a VLAN with members, a
+  VRF holding routes or interfaces, an IP-VPN a service still routes in. The
+  error's `data` carries the dependents (`resource`, `name`, `references`).
+
+A write whose body names a record the device does not hold is a 409, not a
+404: the resource the URL names — the node, or the interface — exists, and it is
+its state that refuses.
+
+The mapping from Go error types to HTTP status codes (`httpStatusFromError`,
+checked in this order):
 
 | Error Type | HTTP Status |
 |-----------|-------------|
 | `notRegisteredError` | 404 |
-| `alreadyRegisteredError` | 409 |
-| `NotFoundError` | 404 |
-| `ValidationError` | 400 |
+| `NotFoundError`, `spec.NotFoundError`, `util.NotFoundError` | 404 |
+| `ValidationError`, `util.ValidationError`, `spec.ReferenceError` | 400 |
 | `VerificationFailedError` | 409 |
+| `ConflictError` | 409 |
+| `WriteControlError` | 409 |
+| precondition failure (`util.PreconditionError`, anything wrapping `util.ErrPreconditionFailed`) | 409 |
+| `AuthorizationError` | 403 |
 | `context.DeadlineExceeded` | 504 |
 | All other errors | 500 |
 
@@ -2903,6 +2925,8 @@ Show the service binding on an interface.
 
 **Response (200):** `ServiceBindingDetail` (see [S13](#servicebindingdetail)) or `null` if no binding
 
+**Status codes:** 200 success, 404 interface not found
+
 #### GET /newtron/v1/networks/{netID}/nodes/{node}/interfaces/{name}/status
 
 The interface's composed live operational picture — one call across
@@ -3146,7 +3170,7 @@ Look up a route in APP_DB (FRR's routing table as synced by fpmsyncd).
 
 **Response (200):** `RouteEntry` (see [S13](#routeentry))
 
-**Status codes:** 200 success, 404 route not found
+**Status codes:** 200 success — `data` is `null` when the prefix is not in the table
 
 **Example:**
 
@@ -3503,7 +3527,7 @@ route at a different prefix.
 
 **Behaviors:**
 
-- 404 if no route exists at `(vrf, prefix)`.
+- 409 if no route exists at `(vrf, prefix)`.
 
 **Response (200):** `WriteResult`
 
@@ -3610,7 +3634,7 @@ use remove-acl-rule + add-acl-rule.
 
 **Behaviors:**
 
-- 404 if `rule_name` doesn't exist in the ACL table.
+- 409 if the ACL table has no rule `rule_name`.
 
 **Response (200):** `WriteResult`
 
@@ -3726,7 +3750,7 @@ re-establishment. Issue #227.
 The composite key `(default, neighbor_ip)` identifies the row; per §47,
 this verb mutates fields only. To change the BGP destination IP, use
 remove-bgp-evpn-peer + add-bgp-evpn-peer — that's peering with a
-different real-world endpoint. 404 if no peer exists at `neighbor_ip`.
+different real-world endpoint. 409 if no peer exists at `neighbor_ip`.
 
 **Query parameters:** `dry_run`, `no_save`
 
@@ -5207,9 +5231,10 @@ All errors return the `APIResponse` envelope with the `error` field:
 | Error Type | HTTP Status | Example Message |
 |-----------|-------------|-----------------|
 | Network not registered | 404 | `"network 'prod' not registered"` |
-| Network already registered | 409 | `"network 'prod' already registered"` |
 | Resource not found | 404 | `"service 'foo' not found"` |
 | Validation error | 400 | `"validation error: id: invalid VLAN ID"` |
+| Precondition failed | 409 | `"precondition failed for unbind-macvpn on Vlan100: MAC-VPN is bound (VLAN 100 has no MAC-VPN bound)"` |
+| Still in use | 409 | `"vlan '100' has 1 reference: interface\|Ethernet0\|vlan\|100"` |
 | Verification failed | 409 | `"verification failed on switch1: 3/42 entries did not persist"` |
 | Context timeout | 504 | `"context deadline exceeded"` |
 | Internal error | 500 | `"loading network from /etc/newtron: open network.json: no such file"` |
@@ -5229,7 +5254,10 @@ All errors return the `APIResponse` envelope with the `error` field:
 - VRF/VLAN/ACL/service/spec not found
 
 **409 Conflict:**
-- Registering a network ID that already exists
+- A record the request names is not on the device (an ACL rule, a static route,
+  a peer, a MAC-VPN or IP-VPN binding, an IRB, a service)
+- The target is still in use (a VLAN with members, a VRF holding routes)
+- The interface is in the wrong state (a LAG member, already carrying a service)
 - Composite verification finds entries that did not persist
 
 **500 Internal Server Error:**

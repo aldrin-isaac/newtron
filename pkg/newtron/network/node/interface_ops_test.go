@@ -533,16 +533,15 @@ func TestApplyService_AlreadyBound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error when interface already has service")
 	}
-	if got := err.Error(); got != "interface Ethernet0 already has service 'EXISTING_SERVICE' - remove it first" {
-		t.Errorf("error = %q", got)
+	if !errors.Is(err, util.ErrPreconditionFailed) || !strings.Contains(err.Error(), "EXISTING_SERVICE") {
+		t.Errorf("error = %v; want a precondition refusal naming the bound service", err)
 	}
 }
 
-// TestApplyService_RoutingRejectedOnL2 pins the routing-is-L3-only
-// precondition: a bridged service carrying a routing block is rejected
-// (the server back-stop behind the schema applies_when). A VLAN is
-// supplied so the per-type "bridged requires a VLAN" check passes first
-// — the routing guard fires immediately after the type switch.
+// TestApplyService_RoutingRejectedOnL2 pins the routing-is-L3-only rule at
+// apply: a bridged service carrying a routing block is rejected by the service
+// validator apply runs (the same one the spec loader and writers run). A VLAN is
+// supplied so the request itself is complete — only the spec is at fault.
 func TestApplyService_RoutingRejectedOnL2(t *testing.T) {
 	d, intf := testInterface()
 	d.SpecProvider.(*testSpecProvider).services["L2_WITH_ROUTING"] = &spec.ServiceSpec{

@@ -513,6 +513,19 @@ func TestLoader_ValidateAllServiceErrors(t *testing.T) {
 			}`,
 			expectErr: true,
 		},
+		{
+			name: "bridged service with a routing block",
+			networkJSON: `{
+				"version": "1.0",
+				"services": {
+					"bad-service": {
+						"service_type": "bridged",
+						"routing": {"protocol": "bgp", "peer_as": "request"}
+					}
+				}
+			}`,
+			expectErr: true,
+		},
 	}
 
 	for _, tt := range tests {

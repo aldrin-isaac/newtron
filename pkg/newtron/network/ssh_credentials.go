@@ -110,7 +110,7 @@ func (n *Network) withSSHTarget(scope, instance string, fn func(*spec.SSHCredent
 		mu.RLock()
 		defer mu.RUnlock()
 		if _, ok := n.loader.Zone(instance); !ok {
-			return &newtronErrors{notFound: true, resource: "zone", id: instance}
+			return &util.NotFoundError{Resource: "zone", Name: instance}
 		}
 		return n.loader.MutateZoneSpec(instance, func(z *spec.ZoneSpec) error {
 			return fn(&z.SSHCredentials)
@@ -123,7 +123,7 @@ func (n *Network) withSSHTarget(scope, instance string, fn func(*spec.SSHCredent
 			return fn(&p.SSHCredentials)
 		})
 	default:
-		return &newtronErrors{notFound: true, resource: "scope", id: scope}
+		return &util.NotFoundError{Resource: "scope", Name: scope}
 	}
 }
 
@@ -191,7 +191,7 @@ func (n *Network) GetSSHCredentialsAt(scope, instance string) (spec.SSHCredentia
 		defer mu.RUnlock()
 		z, ok := n.loader.Zone(instance)
 		if !ok {
-			return spec.SSHCredentials{}, &newtronErrors{notFound: true, resource: "zone", id: instance}
+			return spec.SSHCredentials{}, &util.NotFoundError{Resource: "zone", Name: instance}
 		}
 		return z.SSHCredentials, nil
 	case spec.ScopeNode:
@@ -203,6 +203,6 @@ func (n *Network) GetSSHCredentialsAt(scope, instance string) (spec.SSHCredentia
 		}
 		return p.SSHCredentials, nil
 	default:
-		return spec.SSHCredentials{}, &newtronErrors{notFound: true, resource: "scope", id: scope}
+		return spec.SSHCredentials{}, &util.NotFoundError{Resource: "scope", Name: scope}
 	}
 }

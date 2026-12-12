@@ -836,9 +836,9 @@ func TestRoundTrip_CreateDeleteACL(t *testing.T) {
 	assertChange(t, cs2, "NEWTRON_INTENT", "acl|EDGE_IN|RULE_10", ChangeAdd)
 
 	// Delete rule first (children before parent)
-	cs3, err := n.DeleteACLRule(ctx, "EDGE_IN", "RULE_10")
+	cs3, err := n.RemoveACLRule(ctx, "EDGE_IN", "RULE_10")
 	if err != nil {
-		t.Fatalf("DeleteACLRule: %v", err)
+		t.Fatalf("RemoveACLRule: %v", err)
 	}
 	assertChange(t, cs3, "NEWTRON_INTENT", "acl|EDGE_IN|RULE_10", ChangeDelete)
 	assertChange(t, cs3, "ACL_RULE", "EDGE_IN|RULE_10", ChangeDelete)

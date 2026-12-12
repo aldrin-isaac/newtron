@@ -1,7 +1,7 @@
 name: acl-lifecycle
 description: |
   Self-contained ACL lifecycle on sw1:Ethernet40 (config-only, no host wired).
-  Tests create-acl, add-acl-rule, bind-acl, unbind-acl, delete-acl-rule,
+  Tests create-acl, add-acl-rule, bind-acl, unbind-acl, remove-acl-rule,
   and delete-acl primitives with full CONFIG_DB verification.
 requires: [setup-device]
 
@@ -82,7 +82,7 @@ steps:
     url: /nodes/{{device}}/interfaces/Ethernet40/unbind-acl
     params: {acl: TEST_ACL}
 
-  - name: delete-acl-rule-20
+  - name: remove-acl-rule-20
     action: newtron
     devices: [switch1]
     method: POST
@@ -96,7 +96,7 @@ steps:
     expect:
       jq: '.exists == false'
 
-  - name: delete-acl-rule-10
+  - name: remove-acl-rule-10
     action: newtron
     devices: [switch1]
     method: POST

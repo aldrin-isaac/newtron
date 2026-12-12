@@ -1,11 +1,13 @@
 package node
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/aldrin-isaac/newtron/pkg/newtron/device/sonic"
 	"github.com/aldrin-isaac/newtron/pkg/newtron/spec"
+	"github.com/aldrin-isaac/newtron/pkg/util"
 )
 
 func TestNodeIntentAccessors(t *testing.T) {
@@ -894,8 +896,11 @@ func TestDeleteIntent_RefusesWithChildren(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error deleting intent with children, got nil")
 	}
-	if !strings.Contains(err.Error(), "children") {
-		t.Errorf("error = %q, want to mention 'children'", err.Error())
+	if !errors.Is(err, util.ErrConflict) {
+		t.Errorf("error = %v; want a conflict — the record is in use (409)", err)
+	}
+	if !strings.Contains(err.Error(), "vlan|100") {
+		t.Errorf("error = %q; want it to name the dependent vlan|100", err.Error())
 	}
 }
 

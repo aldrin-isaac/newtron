@@ -15,9 +15,9 @@ import (
 // Every other plane in the system is table-driven: CONFIG_DB has schema.go,
 // parsing has the hydrator registry, the public API has the completeness maps.
 // The operation plane was the last holdout — per-op knowledge scattered across
-// five hand-synced sites (the intent-params literal in the op body, a
-// ReplayStep switch case, an intentParamsToStepParams codec, the ReverseOp
-// string, the OperationParams map). This registry is the single owner (§27,
+// hand-synced sites (the intent-params literal in the op body, a ReplayStep
+// switch case, an intentParamsToStepParams codec, a reverse-op string on every
+// ChangeSet, the OperationParams map). This registry is the single owner (§27,
 // §39) of the operation-level facts:
 //
 //   - Scope     — node- or interface-dispatched (drives step-URL form and

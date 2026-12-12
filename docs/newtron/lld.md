@@ -68,7 +68,7 @@ pkg/newtron/network/node/             # Node internals — all operations live h
     vrf_ops.go                        # CreateVRF, DeleteVRF, BindIPVPN, UnbindIPVPN, static routes
     bgp_ops.go                        # ConfigureBGP, AddBGPEVPNPeer, ConfigureRouteReflector
     evpn_ops.go                       # SetupVXLAN, TeardownVXLAN, BindMACVPN, UnbindMACVPN
-    acl_ops.go                        # CreateACL, DeleteACL, AddACLRule, DeleteACLRule
+    acl_ops.go                        # CreateACL, DeleteACL, AddACLRule, RemoveACLRule
     qos_ops.go                        # BindQoS, UnbindQoS (on Interface)
     interface_ops.go                  # ConfigureInterface, UnconfigureInterface, SetProperty, etc.
     interface_kind.go                 # Interface kinds + capability matrix (op gates)
@@ -1029,7 +1029,7 @@ type AuditEvent struct {
 
 ### 3.11 Error Types
 
-Returned by handlers when operations fail. The middleware maps these to HTTP status codes (see §4).
+Returned by handlers when operations fail. `httpStatusFromError` maps these to HTTP status codes (see the end of this section).
 
 ```go
 type NotFoundError struct {
@@ -1057,24 +1057,15 @@ type VerificationFailedError struct {
 
 // ConflictError indicates a mutation refused due to references from other
 // entities (e.g., deleting a profile with topology devices still bound to
-// it). Per DESIGN_PRINCIPLES §15, cascade is explicit: callers pass
+// it, or a VLAN whose members still depend on it). Per DESIGN_PRINCIPLES §15, cascade is explicit: callers pass
 // `force=true` to override. Re-exported as a type alias from `pkg/util` so
 // the internal network layer and the public API share one type.
 type ConflictError = util.ConflictError
 ```
 
-**HTTP status mapping** (`httpStatusFromError` in `api/types.go`):
-
-| Error Type | HTTP Status |
-|-----------|-------------|
-| `NotFoundError` | 404 Not Found |
-| `ValidationError` | 400 Bad Request |
-| `VerificationFailedError` | 409 Conflict (envelope `data` is the typed `WriteResult`) |
-| `ConflictError` | 409 Conflict (e.g., delete refused on remaining references) |
-| `notRegisteredError` | 404 Not Found |
-| `alreadyRegisteredError` | 409 Conflict |
-| `context.DeadlineExceeded` | 504 Gateway Timeout |
-| all others | 500 Internal Server Error |
+**HTTP status mapping:** `httpStatusFromError` in `api/types.go`; the table of
+error types and the statuses they map to is in
+[api.md — HTTP Status Codes](api.md#http-status-codes).
 
 ---
 
@@ -1267,7 +1258,7 @@ Dispatch via `connectAndExecute` — the actor calls `RebuildProjection` → `Ex
 | POST | `.../nodes/{node}/delete-acl` | `DeleteACL` |
 | POST | `.../nodes/{node}/add-acl-rule` | `AddACLRule` |
 | POST | `.../nodes/{node}/update-acl-rule` | `UpdateACLRule` — atomic per-rule field mutation; key (table, rule_name) is immutable (§47, #227) |
-| POST | `.../nodes/{node}/remove-acl-rule` | `DeleteACLRule` |
+| POST | `.../nodes/{node}/remove-acl-rule` | `RemoveACLRule` |
 | POST | `.../nodes/{node}/create-portchannel` | `CreatePortChannel` |
 | POST | `.../nodes/{node}/delete-portchannel` | `DeletePortChannel` |
 | POST | `.../nodes/{node}/add-portchannel-member` | `AddPortChannelMember` |
@@ -1461,7 +1452,6 @@ type ChangeSet struct {
     AppliedCount    int
     Verification    *sonic.VerificationResult
     OperationParams map[string]string
-    ReverseOp       string
 }
 ```
 

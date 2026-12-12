@@ -105,10 +105,11 @@ func (q *QoSPolicy) validateConstraints(v *util.ValidationBuilder, name string) 
 	}
 }
 
-// ValidateConstraints checks a service's type-level constraints — the references
-// its service_type requires and that service_type is known. The references
-// themselves (do they resolve?) are checked separately by MissingRefs; this
-// covers which references each type mandates.
+// ValidateConstraints checks a service's own constraints — that its service_type
+// is known, the references that type requires, that only an L3 type carries a
+// routing block, and that a VRF-bearing service's name fits the derived VRF name
+// within IFNAMSIZ. The references themselves (do they resolve?) are checked
+// separately by MissingRefs.
 func (s *ServiceSpec) ValidateConstraints(name string) error {
 	v := &util.ValidationBuilder{}
 	s.validateConstraints(v, "", name)
@@ -136,6 +137,16 @@ func (s *ServiceSpec) validateConstraints(v *util.ValidationBuilder, prefix, nam
 		// Local types: no type-mandated references.
 	default:
 		v.AddErrorf("%sservice '%s' has unknown type '%s'", prefix, name, s.ServiceType)
+	}
+
+	// Routing is L3-only. bridged and evpn-bridged are pure L2 — no routed
+	// interface to source a BGP session from, no routing table to install routes
+	// into — so a routing block on one would render nonsense peer-group and
+	// route-map config. The schema hides the field for these types via
+	// applies_when; this is the same rule for the loader and the writers.
+	if s.Routing != nil && (s.ServiceType == ServiceTypeBridged || s.ServiceType == ServiceTypeEVPNBridged) {
+		v.AddErrorf("%sservice '%s' (%s) is L2-only and cannot carry a routing block — remove 'routing', or use an L3 service type (routed, irb, evpn-routed, evpn-irb)",
+			prefix, name, s.ServiceType)
 	}
 
 	// VRF-name fit: a VRF-bearing service derives its on-device VRF name from its

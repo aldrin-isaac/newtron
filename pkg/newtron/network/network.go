@@ -935,9 +935,9 @@ func (n *Network) resolvePlatformHWSKU(platform string) string {
 //
 // Each Update method holds keyNetworkSpec.Lock across the existence
 // check, the entry replacement, and the disk persist (matching the
-// Create methods' invariant). Returns *newtronErrors{notFound: true,
-// ...} when the named entry does not exist — the public layer
-// translates this to NotFoundError → 404 at the HTTP boundary.
+// Create methods' invariant). Returns *util.NotFoundError when the
+// named entry does not exist — the public layer translates this to
+// NotFoundError → 404 at the HTTP boundary.
 //
 // Semantics are deliberately full-replacement, mirroring
 // UpdateTopologyDevice (network.go:1550): every field on the given
@@ -950,7 +950,7 @@ func (n *Network) UpdateService(scope, instance, name string, def *spec.ServiceS
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.Services[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "service", id: name}
+			return &util.NotFoundError{Resource: "service", Name: name}
 		}
 		spec.NormalizeServiceRefs(def)
 		if err := n.checkRefsResolve(def); err != nil {
@@ -969,7 +969,7 @@ func (n *Network) UpdateIPVPN(scope, instance, name string, def *spec.IPVPNSpec)
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.IPVPNs[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "ipvpn", id: name}
+			return &util.NotFoundError{Resource: "ipvpn", Name: name}
 		}
 		c.IPVPNs[name] = def
 		return nil
@@ -981,7 +981,7 @@ func (n *Network) UpdateMACVPN(scope, instance, name string, def *spec.MACVPNSpe
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.MACVPNs[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "macvpn", id: name}
+			return &util.NotFoundError{Resource: "macvpn", Name: name}
 		}
 		c.MACVPNs[name] = def
 		return nil
@@ -993,7 +993,7 @@ func (n *Network) UpdateQoSPolicy(scope, instance, name string, def *spec.QoSPol
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.QoSPolicies[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "qos-policy", id: name}
+			return &util.NotFoundError{Resource: "qos-policy", Name: name}
 		}
 		if err := def.ValidateConstraints(name); err != nil {
 			return err
@@ -1008,7 +1008,7 @@ func (n *Network) UpdateFilter(scope, instance, name string, def *spec.FilterSpe
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.Filters[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "filter", id: name}
+			return &util.NotFoundError{Resource: "filter", Name: name}
 		}
 		spec.NormalizeFilterRefs(def)
 		if err := n.checkRefsResolve(def); err != nil {
@@ -1024,7 +1024,7 @@ func (n *Network) UpdatePrefixList(scope, instance, name string, prefixes []stri
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.PrefixLists[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "prefix-list", id: name}
+			return &util.NotFoundError{Resource: "prefix-list", Name: name}
 		}
 		c.PrefixLists[name] = prefixes
 		return nil
@@ -1036,7 +1036,7 @@ func (n *Network) UpdateRoutePolicy(scope, instance, name string, def *spec.Rout
 	name = util.NormalizeName(name)
 	return n.withWriteTarget(scope, instance, func(c *spec.OverridableSpecs) error {
 		if _, exists := c.RoutePolicies[name]; !exists {
-			return &newtronErrors{notFound: true, resource: "route-policy", id: name}
+			return &util.NotFoundError{Resource: "route-policy", Name: name}
 		}
 		spec.NormalizeRoutePolicyRefs(def)
 		if err := n.checkRefsResolve(def); err != nil {
@@ -1824,7 +1824,7 @@ func (n *Network) DeleteTopologyDevice(name string, force bool) error {
 
 	topo := n.loader.GetTopology()
 	if topo == nil || !topo.HasDevice(name) {
-		return &newtronErrors{notFound: true, resource: "topology-device", id: name}
+		return &util.NotFoundError{Resource: "topology-device", Name: name}
 	}
 
 	// Find referring links (either endpoint is on this device).
@@ -1886,7 +1886,7 @@ func (n *Network) UpdateTopologyDevice(name string, device *spec.TopologyNode) e
 
 	topo := n.loader.GetTopology()
 	if topo == nil || !topo.HasDevice(name) {
-		return &newtronErrors{notFound: true, resource: "topology-device", id: name}
+		return &util.NotFoundError{Resource: "topology-device", Name: name}
 	}
 
 	if _, err := n.loader.LoadNodeSpec(name); err != nil {
@@ -1993,7 +1993,7 @@ func (n *Network) DeleteTopologyLink(endpoint string) error {
 
 	topo := n.loader.GetTopology()
 	if topo == nil {
-		return &newtronErrors{notFound: true, resource: "topology-link", id: endpoint}
+		return &util.NotFoundError{Resource: "topology-link", Name: endpoint}
 	}
 
 	idx := -1
@@ -2004,7 +2004,7 @@ func (n *Network) DeleteTopologyLink(endpoint string) error {
 		}
 	}
 	if idx < 0 {
-		return &newtronErrors{notFound: true, resource: "topology-link", id: endpoint}
+		return &util.NotFoundError{Resource: "topology-link", Name: endpoint}
 	}
 
 	working := cloneTopology(topo)
@@ -2079,30 +2079,6 @@ func splitTopologyEndpoint(ep string) (device, iface string, ok bool) {
 	}
 	return "", "", false
 }
-
-// newtronErrors is the network package's internal error variant for cases
-// where parent newtron's NotFoundError needs to surface. Translated to
-// *newtron.NotFoundError by the parent public wrapper. Stays in this package
-// to avoid a circular import (network is upstream of newtron).
-type newtronErrors struct {
-	notFound bool
-	resource string
-	id       string
-}
-
-func (e *newtronErrors) Error() string {
-	if e.notFound {
-		return fmt.Sprintf("%s '%s' not found", e.resource, e.id)
-	}
-	return "unspecified network error"
-}
-
-// IsNotFound is the helper the public wrapper uses to translate.
-func (e *newtronErrors) IsNotFound() bool { return e.notFound }
-
-func (e *newtronErrors) Resource() string { return e.resource }
-
-func (e *newtronErrors) ID() string { return e.id }
 
 // isHostDeviceLocked checks host status without acquiring the mutex (caller
 // must hold lock). The "lock" the doc-name refers to is the caller's

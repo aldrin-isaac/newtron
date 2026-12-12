@@ -2,10 +2,12 @@ package node
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/aldrin-isaac/newtron/pkg/newtron/spec"
+	"github.com/aldrin-isaac/newtron/pkg/util"
 )
 
 // irbNode builds a loopback node with VLAN 100 and an operator-authored IRB.
@@ -126,7 +128,7 @@ func TestSVISingleAuthorStructural(t *testing.T) {
 	// a DAG child of the IRB identity, so I5 blocks the teardown (§5): no
 	// bespoke guard, the lifecycle rule falls out of the invariant.
 	_, err = n.UnconfigureIRB(ctx, 100)
-	if err == nil || !strings.Contains(err.Error(), "children") {
+	if !errors.Is(err, util.ErrConflict) || !strings.Contains(err.Error(), bindingKey("Vlan100")) {
 		t.Fatalf("unconfigure-irb must be refused (I5) while a service is bound, got %v", err)
 	}
 }

@@ -73,12 +73,6 @@ type ChangeSet struct {
 	// Populated by the operation that creates the ChangeSet (e.g., CreateVLAN
 	// sets {"vlan_id": "100"}). Used by Commit() to build the operation list.
 	OperationParams map[string]string `json:"operation_params,omitempty"`
-
-	// ReverseOp is the operation name that undoes this operation.
-	// Set by forward operations at creation time (e.g., "device.create-vlan"
-	// sets ReverseOp="device.delete-vlan"). Empty for terminal/reverse
-	// operations that have nothing to undo.
-	ReverseOp string `json:"reverse_op,omitempty"`
 }
 
 // NewChangeSet creates a new ChangeSet.
@@ -252,16 +246,12 @@ func buildChangeSet(deviceName, operation string, config []sonic.Entry, changeTy
 // Skip it for complex operations that need custom logic between precondition and return
 // (e.g., ApplyService, RemoveService, SetupVXLAN).
 //
-// The optional reverseOp parameter sets ChangeSet.ReverseOp — the operation name
-// that undoes this one. Only forward operations set this; terminal/reverse
-// operations omit it.
-//
 // op() always updates the projection via render so subsequent operations
 // (precondition checks, idempotency guards) see the effects of prior ones.
 // The projection is the single derived representation in both online and
 // offline modes.
 func (n *Node) op(name, resource string, changeType sonic.ChangeType,
-	checks func(*PreconditionChecker), gen func() []sonic.Entry, reverseOp ...string) (*ChangeSet, error) {
+	checks func(*PreconditionChecker), gen func() []sonic.Entry) (*ChangeSet, error) {
 
 	pc := n.precondition(name, resource)
 	if checks != nil {
@@ -273,10 +263,6 @@ func (n *Node) op(name, resource string, changeType sonic.ChangeType,
 
 	entries := gen()
 	cs := buildChangeSet(n.name, "device."+name, entries, changeType)
-
-	if len(reverseOp) > 0 {
-		cs.ReverseOp = reverseOp[0]
-	}
 
 	// Always update the projection. render validates entries against the
 	// schema, then applies them (DeleteEntry for deletes, ApplyEntries for adds).

@@ -55,8 +55,7 @@ func (n *Node) BindMACVPN(ctx context.Context, vlanID int, macvpnName string) (*
 				entries = append(entries, enableArpSuppressionConfig(VLANName(vlanID))...)
 			}
 			return entries
-		},
-		"device.unbind-macvpn")
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -80,17 +79,14 @@ func (n *Node) BindMACVPN(ctx context.Context, vlanID int, macvpnName string) (*
 // UnbindMACVPN removes the L2VNI mapping for a VLAN.
 // Reads the VNI from the intent record to construct deterministic delete entries.
 func (n *Node) UnbindMACVPN(ctx context.Context, vlanID int) (*ChangeSet, error) {
-	if err := n.precondition("unbind-macvpn", vlanResource(vlanID)).
-		RequireVLANExists(vlanID).
-		Result(); err != nil {
-		return nil, err
-	}
-
 	// Read VNI from intent — not from CONFIG_DB scan
 	intentKey := "macvpn|" + strconv.Itoa(vlanID)
 	intent := n.GetIntent(intentKey)
-	if intent == nil {
-		return nil, fmt.Errorf("no MAC-VPN intent for VLAN %d", vlanID)
+	if err := n.precondition("unbind-macvpn", vlanResource(vlanID)).
+		RequireVLANExists(vlanID).
+		Check(intent != nil, "MAC-VPN is bound", fmt.Sprintf("VLAN %d has no MAC-VPN bound", vlanID)).
+		Result(); err != nil {
+		return nil, err
 	}
 	vni, _ := strconv.Atoi(intent.Params[sonic.FieldVNI])
 
@@ -118,20 +114,16 @@ func (n *Node) UnbindMACVPN(ctx context.Context, vlanID int) (*ChangeSet, error)
 // half (BGP EVPN AF, peer group, overlay peers) is ConfigureBGPOverlay in bgp_ops.go.
 // If sourceIP is empty, uses the device's resolved VTEP source IP (loopback).
 func (n *Node) SetupVXLAN(ctx context.Context, sourceIP string) (*ChangeSet, error) {
-	if err := n.precondition("setup-vxlan", "evpn").Result(); err != nil {
+	if sourceIP == "" {
+		sourceIP = n.Resolved().VTEPSourceIP
+	}
+	if err := n.precondition("setup-vxlan", "evpn").
+		Check(sourceIP != "", "VTEP source IP is known", "pass a source IP, or set loopback_ip in the node spec").
+		Result(); err != nil {
 		return nil, err
 	}
 
-	resolved := n.Resolved()
-	if sourceIP == "" {
-		sourceIP = resolved.VTEPSourceIP
-	}
-	if sourceIP == "" {
-		return nil, fmt.Errorf("no VTEP source IP available (specify sourceIP or set loopback_ip in the node spec)")
-	}
-
 	cs := NewChangeSet(n.name, "device.setup-vxlan")
-	cs.ReverseOp = "device.teardown-vxlan"
 
 	// Create VTEP unconditionally — render handles upserts safely.
 	// SetupDevice guards cross-execution idempotency via GetIntent("device").

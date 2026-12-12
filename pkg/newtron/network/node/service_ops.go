@@ -200,10 +200,14 @@ func (i *Interface) ApplyService(ctx context.Context, serviceName string, opts A
 	n := i.node
 
 	// Validate preconditions. A routed association owns the interface's L3
-	// config; a service is delivered on an interface that has none.
+	// config; a service is delivered on an interface that has none. A LAG member
+	// takes its configuration from the LAG, and an interface holds one service.
 	if err := n.precondition(sonic.OpApplyService, i.name).
 		Check(n.GetIntent(routedKey(i.name)) == nil, "interface is not routed",
 			fmt.Sprintf("%s is routed by configure-interface; unconfigure it before applying a service", i.name)).
+		RequireInterfaceNotPortChannelMember(i.name).
+		Check(!i.HasService(), "interface has no service",
+			fmt.Sprintf("%s already has service '%s' — remove it first", i.name, i.ServiceName())).
 		Result(); err != nil {
 		return nil, err
 	}
@@ -215,16 +219,6 @@ func (i *Interface) ApplyService(ctx context.Context, serviceName string, opts A
 		// "service '<name>' not found") so reconstruction can classify an
 		// orphaned intent — see node.replaySteps.
 		return nil, err
-	}
-
-	// Interface must not be a LAG member
-	if i.IsPortChannelMember() {
-		return nil, fmt.Errorf("interface %s is a PortChannel member - configure the PortChannel instead", i.name)
-	}
-
-	// Interface must not already have a service
-	if i.HasService() {
-		return nil, fmt.Errorf("interface %s already has service '%s' - remove it first", i.name, i.ServiceName())
 	}
 
 	// Resolve VPN definitions from service references
@@ -248,62 +242,30 @@ func (i *Interface) ApplyService(ctx context.Context, serviceName string, opts A
 		}
 	}
 
-	// Service-type specific validation
-	switch svc.ServiceType {
-	case spec.ServiceTypeEVPNIRB:
-		if macvpnDef == nil {
-			return nil, fmt.Errorf("service '%s' (evpn-irb) requires a macvpn reference — add 'macvpn' to the service definition via 'newtron evpn macvpn create'",
-				serviceName)
-		}
-		if ipvpnDef == nil {
-			return nil, fmt.Errorf("service '%s' (evpn-irb) requires an ipvpn reference — add 'ipvpn' to the service definition via 'newtron evpn ipvpn create'",
-				serviceName)
-		}
-	case spec.ServiceTypeEVPNBridged:
-		if macvpnDef == nil {
-			return nil, fmt.Errorf("service '%s' (evpn-bridged) requires a macvpn reference — add 'macvpn' to the service definition via 'newtron evpn macvpn create'",
-				serviceName)
-		}
-	case spec.ServiceTypeEVPNRouted:
-		if ipvpnDef == nil {
-			return nil, fmt.Errorf("service '%s' (evpn-routed) requires an ipvpn reference — add 'ipvpn' to the service definition via 'newtron evpn ipvpn create'",
-				serviceName)
-		}
-		if opts.IPAddress == "" {
-			return nil, fmt.Errorf("service '%s' (evpn-routed) requires an IP address — use --ip flag", serviceName)
-		}
-		if !util.IsValidIPv4CIDR(opts.IPAddress) {
-			return nil, fmt.Errorf("invalid IP address: %s (expected CIDR notation like 10.1.1.1/30)", opts.IPAddress)
-		}
-	case spec.ServiceTypeRouted:
-		if opts.IPAddress == "" {
-			return nil, fmt.Errorf("service '%s' (routed) requires an IP address — use --ip flag", serviceName)
-		}
-		if !util.IsValidIPv4CIDR(opts.IPAddress) {
-			return nil, fmt.Errorf("invalid IP address: %s (expected CIDR notation like 10.1.1.1/30)", opts.IPAddress)
-		}
-	case spec.ServiceTypeIRB:
-		if opts.VLAN == 0 && macvpnDef == nil {
-			return nil, fmt.Errorf("service '%s' (irb) requires a VLAN — use --vlan flag or add a macvpn reference to the service definition",
-				serviceName)
-		}
-	case spec.ServiceTypeBridged:
-		if opts.VLAN == 0 && macvpnDef == nil {
-			return nil, fmt.Errorf("service '%s' (bridged) requires a VLAN — use --vlan flag or add a macvpn reference to the service definition",
-				serviceName)
-		}
+	// The service's own constraints — the references its type requires, and a
+	// routing block only on an L3 type. The spec loader and the spec writers run
+	// the same validator; running it here too keeps apply from depending on every
+	// scope's spec having passed it.
+	if err := svc.ValidateConstraints(serviceName); err != nil {
+		return nil, err
 	}
 
-	// Routing is L3-only. bridged / evpn-bridged are pure L2 — no routed
-	// interface to source a BGP session from, no routing table to install
-	// routes into — so a routing block is meaningless and would generate
-	// nonsense peer-group/route-map config. The schema hides the field for
-	// these types via applies_when; this is the server back-stop (§13 —
-	// schema and apply agree on the same rule).
-	if svc.Routing != nil &&
-		(svc.ServiceType == spec.ServiceTypeBridged || svc.ServiceType == spec.ServiceTypeEVPNBridged) {
-		return nil, fmt.Errorf("service '%s' (%s) is L2-only and cannot carry a routing block — remove 'routing', or use an L3 service type (routed, irb, evpn-routed, evpn-irb)",
-			serviceName, svc.ServiceType)
+	// What the request must supply for this service type.
+	switch svc.ServiceType {
+	case spec.ServiceTypeRouted, spec.ServiceTypeEVPNRouted:
+		if opts.IPAddress == "" {
+			return nil, &util.ValidationError{Field: "ip_address", Errors: []string{
+				fmt.Sprintf("service '%s' (%s) requires an IP address", serviceName, svc.ServiceType)}}
+		}
+		if !util.IsValidIPv4CIDR(opts.IPAddress) {
+			return nil, &util.ValidationError{Field: "ip_address", Errors: []string{
+				fmt.Sprintf("invalid IP address: %s (expected CIDR notation like 10.1.1.1/30)", opts.IPAddress)}}
+		}
+	case spec.ServiceTypeIRB, spec.ServiceTypeBridged:
+		if opts.VLAN == 0 && macvpnDef == nil {
+			return nil, &util.ValidationError{Field: "vlan", Errors: []string{
+				fmt.Sprintf("service '%s' (%s) requires a VLAN — pass one, or add a macvpn reference to the service definition", serviceName, svc.ServiceType)}}
+		}
 	}
 
 	// EVPN preconditions. Check the actual VTEP in the projection (HasVTEP), not a
@@ -347,11 +309,8 @@ func (i *Interface) ApplyService(ctx context.Context, serviceName string, opts A
 	hasBGPRouting := svc.Routing != nil && svc.Routing.Protocol == spec.RoutingProtocolBGP
 	needsBGPEnsure := hasBGPRouting && !isOverlay && !n.BGPConfigured()
 	if needsBGPEnsure {
-		if resolved.UnderlayASN == 0 {
-			return nil, fmt.Errorf("service '%s' requires BGP but underlay_asn is not set in node spec", serviceName)
-		}
-		if resolved.RouterID == "" {
-			return nil, fmt.Errorf("service '%s' requires BGP but router_id (loopback_ip) is not set in node spec", serviceName)
+		if err := n.precondition(sonic.OpApplyService, i.name).RequireBGPIdentity().Result(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -446,12 +405,14 @@ func (i *Interface) ApplyService(ctx context.Context, serviceName string, opts A
 		// gateway address, so require that here — via --ip (the composite authors
 		// the SVI) or a pre-authored SVI (configure-irb).
 		if VLANName(vlanID) != i.name {
-			return nil, fmt.Errorf("irb-type service '%s' is for VLAN %d's IRB (%s) but was applied on %s — apply it on %s", serviceName, vlanID, VLANName(vlanID), i.name, VLANName(vlanID))
+			return nil, util.NewPreconditionError(sonic.OpApplyService, i.name, "service is applied on its VLAN's IRB",
+				fmt.Sprintf("irb-type service '%s' is for VLAN %d — apply it on %s", serviceName, vlanID, VLANName(vlanID)))
 		}
 		irb := n.GetIntent("interface|" + i.name)
 		irbAuthored := irb != nil && irb.Operation == sonic.OpConfigureIRB
 		if gwIP, _ := irbGateway(opts, macvpnDef); gwIP == "" && !irbAuthored {
-			return nil, fmt.Errorf("irb-type service '%s' needs a gateway address — set anycast_ip on its macvpn, pass --ip, or run configure-irb first", serviceName)
+			return nil, &util.ValidationError{Field: "ip_address", Errors: []string{
+				fmt.Sprintf("irb-type service '%s' needs a gateway address — pass one, set anycast_ip on its macvpn, or run configure-irb first", serviceName)}}
 		}
 		// No bridged branch: a bridged / evpn-bridged service is a composite that
 		// assembles the VLAN, its L2VNI overlay, and this port's access membership
@@ -637,7 +598,6 @@ func (i *Interface) ApplyService(ctx context.Context, serviceName string, opts A
 	}
 
 	cs := NewChangeSet(n.Name(), "interface."+sonic.OpApplyService)
-	cs.ReverseOp = "interface.remove-service"
 	cs.OperationParams = map[string]string{"interface": i.name}
 
 	// Compute parents based on service type for the Intent DAG.
@@ -1332,7 +1292,7 @@ func (i *Interface) removeService(ctx context.Context, deliveryOnly bool) (*Chan
 		return nil, err
 	}
 	if !i.HasService() {
-		return nil, fmt.Errorf("interface %s has no service to remove", i.name)
+		return nil, i.refuseMissing("remove-service", "service")
 	}
 
 	cs := NewChangeSet(n.Name(), "interface.remove-service")
@@ -1659,7 +1619,7 @@ func (i *Interface) RefreshService(ctx context.Context) (*ChangeSet, error) {
 		return nil, err
 	}
 	if !i.HasService() {
-		return nil, fmt.Errorf("interface %s has no service to refresh", i.name)
+		return nil, i.refuseMissing("refresh-service", "service")
 	}
 
 	// Capture all binding values before RemoveService deletes the binding.

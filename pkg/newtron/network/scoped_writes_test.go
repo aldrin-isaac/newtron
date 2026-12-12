@@ -295,8 +295,8 @@ func TestScopedWrite_UnknownZoneRejected(t *testing.T) {
 		t.Fatalf("create network base: %v", err)
 	}
 	err := n.CreateService(spec.ScopeZone, "nosuchzone", "TRANSIT", &spec.ServiceSpec{ServiceType: "bridged"})
-	var nf *newtronErrors
-	if !errors.As(err, &nf) || !nf.IsNotFound() {
+	var nf *util.NotFoundError
+	if !errors.As(err, &nf) {
 		t.Fatalf("override into unknown zone: got %v, want not-found", err)
 	}
 }

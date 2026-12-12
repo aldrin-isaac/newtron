@@ -355,6 +355,15 @@ func httpStatusFromError(err error) int {
 		return http.StatusNotFound
 	}
 
+	// The internal packages' not-found (they cannot import the public package).
+	// The public wrappers translate it into NotFoundError; mapping it here too
+	// keeps a path that does not translate at 404 — it must come before the
+	// precondition class below, which it also belongs to.
+	var internalNotFound *util.NotFoundError
+	if errors.As(err, &internalNotFound) {
+		return http.StatusNotFound
+	}
+
 	var validation *newtron.ValidationError
 	if errors.As(err, &validation) {
 		return http.StatusBadRequest

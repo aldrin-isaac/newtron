@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/aldrin-isaac/newtron/pkg/newtron/device/sonic"
+	"github.com/aldrin-isaac/newtron/pkg/util"
 )
 
 // ============================================================================
@@ -13,9 +14,15 @@ import (
 // ============================================================================
 
 // writeIntent creates or idempotently updates a NEWTRON_INTENT record and
-// registers with all declared parents. Returns error if:
-//   - Any parent does not exist (I4)
-//   - Intent exists at resource with different parents (must delete+recreate)
+// registers with all declared parents. It refuses, with a precondition error
+// (409), when:
+//   - any parent does not exist (I4)
+//   - a record already exists at resource with different parents (delete and
+//     recreate to change them)
+//
+// Each refusal enforces the DAG against the current intents, so it is a refusal
+// from state, not a fault: a request reaches it when it needs a record the device
+// lacks. An operation that can name the missing record better checks it first.
 func (n *Node) writeIntent(cs *ChangeSet, op, resource string, params map[string]string, parents []string) error {
 	// Normalize nil parents to empty slice for consistent comparison
 	if parents == nil {
@@ -30,8 +37,8 @@ func (n *Node) writeIntent(cs *ChangeSet, op, resource string, params map[string
 			existingParents = []string{}
 		}
 		if !slicesEqual(parents, existingParents) {
-			return fmt.Errorf("writeIntent %q: parents mismatch (existing %v, requested %v) — delete and recreate to change parents",
-				resource, existingParents, parents)
+			return util.NewPreconditionError(cs.Operation, resource, "record keeps its parents",
+				fmt.Sprintf("%s exists with parents %v, not %v — delete and recreate it to change them", resource, existingParents, parents))
 		}
 		// Same parents — idempotent update: replace record (DEL+HSET) so
 		// dropped params don't orphan in projection / CONFIG_DB. Without
@@ -66,7 +73,8 @@ func (n *Node) writeIntent(cs *ChangeSet, op, resource string, params map[string
 	for _, p := range parents {
 		parentIntent := n.GetIntent(p)
 		if parentIntent == nil {
-			return fmt.Errorf("writeIntent %q: parent %q does not exist", resource, p)
+			return util.NewPreconditionError(cs.Operation, resource, "parent record exists",
+				fmt.Sprintf("%s needs %s, which does not exist", resource, p))
 		}
 	}
 
@@ -97,8 +105,6 @@ func (n *Node) writeIntent(cs *ChangeSet, op, resource string, params map[string
 	return nil
 }
 
-// deleteIntent removes a NEWTRON_INTENT record and deregisters from all parents.
-// Returns error if the record has children (I5 — must remove children first).
 // childlessExcept reports whether resource's intent exists and its only remaining
 // children are the co-reaped keys passed in — i.e. its last real consumer is gone.
 // It is the shared last-consumer test behind the reference-aware reaps in
@@ -126,6 +132,10 @@ func (n *Node) childlessExcept(resource string, coReaped ...string) bool {
 	return true
 }
 
+// deleteIntent removes a NEWTRON_INTENT record and deregisters it from all its
+// parents. It refuses while the record has children (I5) with a ConflictError
+// (409) naming them: the record exists but is in use, which is not the same
+// refusal as a missing one (DESIGN_PRINCIPLES_NEWTRON §13).
 func (n *Node) deleteIntent(cs *ChangeSet, resource string) error {
 	intent := n.GetIntent(resource)
 	if intent == nil {
@@ -135,7 +145,11 @@ func (n *Node) deleteIntent(cs *ChangeSet, resource string) error {
 
 	// I5: refuse if children exist
 	if len(intent.Children) > 0 {
-		return fmt.Errorf("deleteIntent %q: has children %v", resource, intent.Children)
+		kind, name, ok := strings.Cut(resource, "|")
+		if !ok {
+			kind, name = "record", resource
+		}
+		return &util.ConflictError{Resource: kind, Name: name, References: intent.Children}
 	}
 
 	// Deregister from each parent: remove resource from parent's _children
