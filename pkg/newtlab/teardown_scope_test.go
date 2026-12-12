@@ -46,9 +46,9 @@ func TestSweepScopeDerivedForBareLab(t *testing.T) {
 // process was invisible to the sweep, so teardown reported success and removed
 // the state — orphaning the process with nothing left pointing at it.
 //
-// The stand-in is a `sleep` renamed to qemu-system-x86_64 so it satisfies
-// belongsToLab (executable prefix + an argument under the lab dir) without
-// needing a real VM.
+// The stand-in is this test binary, copied to qemu-system-x86_64 and re-run as
+// TestFakeQemuProcess, so it satisfies belongsToLab (executable prefix + an
+// argument under the lab dir) without needing a real VM.
 func TestTeardownReportsSurvivingProcess(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -64,19 +64,24 @@ func TestTeardownReportsSurvivingProcess(t *testing.T) {
 	}
 
 	// A process the sweep must see: executable named like qemu (belongsToLab
-	// checks the exe, not the cmdline) and an argument under the lab dir. `cat`
-	// on a FIFO nobody writes to blocks forever, which keeps the process alive
-	// while holding that path — `sleep` would reject a path argument and exit,
-	// leaving a zombie whose /proc entries read empty.
+	// checks the exe, not the cmdline) and an argument under the lab dir. The
+	// stand-in is this test binary, not a system tool: a multi-call coreutils
+	// (Ubuntu 26.04's) picks the tool from its own file name, so a `cat` copied
+	// to qemu-system-x86_64 exits at once and the sweep sees nothing.
+	self, err := os.Executable()
+	if err != nil {
+		t.Skipf("cannot locate the test binary: %v", err)
+	}
 	fake := filepath.Join(home, "qemu-system-x86_64")
-	if err := copyFile("/bin/cat", fake); err != nil {
+	if err := copyFile(self, fake); err != nil {
 		t.Skipf("cannot stage fake qemu: %v", err)
 	}
 	fifo := filepath.Join(labDir, "qemu", "switch1.mon")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Skipf("cannot create fifo: %v", err)
 	}
-	cmd := exec.Command(fake, fifo)
+	cmd := exec.Command(fake, "-test.run=^TestFakeQemuProcess$", "--", fifo)
+	cmd.Env = append(os.Environ(), fakeQemuEnv+"=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start fake qemu: %v", err)
 	}
@@ -99,7 +104,7 @@ func TestTeardownReportsSurvivingProcess(t *testing.T) {
 
 	// Bare literal, exactly as `newtlab destroy` and the ByName helpers build it.
 	lab := &Lab{NetworkID: netID}
-	err := lab.teardown(&LabState{NetworkID: netID, Nodes: map[string]*NodeState{}}, false)
+	err = lab.teardown(&LabState{NetworkID: netID, Nodes: map[string]*NodeState{}}, false)
 
 	// killLabProcess SIGKILLs it, so teardown legitimately succeeds — what must
 	// NOT happen is teardown reporting success while the process is still alive.
@@ -109,6 +114,23 @@ func TestTeardownReportsSurvivingProcess(t *testing.T) {
 	if err != nil && !isRunningLocal(cmd.Process.Pid) {
 		t.Errorf("teardown reported failure but the process is gone: %v", err)
 	}
+}
+
+const fakeQemuEnv = "NEWTLAB_TEST_FAKE_QEMU"
+
+// TestFakeQemuProcess is the body of TestTeardownReportsSurvivingProcess's
+// stand-in, not a test: it runs only in the copy that test starts. Opening a
+// FIFO nobody writes to blocks forever, which keeps the process alive while its
+// arguments hold a path under the lab dir.
+func TestFakeQemuProcess(t *testing.T) {
+	if os.Getenv(fakeQemuEnv) != "1" {
+		t.Skip("helper process for TestTeardownReportsSurvivingProcess")
+	}
+	f, err := os.Open(os.Args[len(os.Args)-1])
+	if err == nil {
+		f.Close()
+	}
+	os.Exit(0)
 }
 
 func copyFile(src, dst string) error {
