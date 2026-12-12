@@ -526,6 +526,22 @@ Before making any change to `service_ops.go`, `*_ops.go`, or any shared code pat
 
 Tracking what was working (update this as test suites are validated):
 
+**Full-sweep 2026-12-11 (typed refusals + registry-owned reverse, #538/#537, branch fix/typed-refusals-and-reverse-op)**:
+all 13 suites, both platforms, cold deploys for every lab-backed suite, each lab destroyed as
+its suites finished, auth suites under the enforced-auth server. **198 scenarios — 197 passed,
+0 failed, 1 by-design skip (L2c-round-trip)**, first attempt, no fixes: 2node-vs-primitive 25/25
+(9m38s), 2node-vs-service 7/7, 2node-vs-drift 7/7, 2node-vs-drift-actuated 8/8,
+2node-ngdp-primitive 22/22, simple-vrf-host 5/5, 2node-ngdp-service 6/6, 3node-ngdp-dataplane
+8/8, 1node-vs-basic 9/9, 1node-vs-architecture 32/32 (48m59s), 1node-vs-auth-deployed 3/3,
+1node-vs-config 29/29 and 1node-vs-auth 36/37+1 skip (loopback). Validates on devices that
+retyping every node-package refusal (precondition / ConflictError / ValidationError /
+NotFoundError) changed no successful path: replay still skips exactly the precondition kind,
+setup-device's up-front BGP-identity check passes on every provisioned node, the L2-only
+routing rule moved into the spec validator rejects no repo spec, and removing
+`ChangeSet.ReverseOp` (plus the `delete-acl-rule` → `remove-acl-rule` rename) leaves
+acl-lifecycle and every teardown green. Suites assert no status codes, so the new 409/400/404
+mapping is pinned by `api.TestRefusalStatus`, not by this sweep.
+
 **Full-sweep 2026-10-05 (interface teardown cleanup, branch refactor/interface-teardown-graph)**:
 all 13 suites, both platforms, cold deploys for every lab-backed suite, auth suites under
 the enforced-auth server. **201 scenarios — 200 passed, 0 failed, 1 by-design skip
