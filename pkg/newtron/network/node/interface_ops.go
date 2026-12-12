@@ -389,14 +389,12 @@ func (i *Interface) ConfigureInterface(ctx context.Context, cfg InterfaceConfig)
 	}
 
 	cs := NewChangeSet(n.Name(), "interface."+sonic.OpConfigureInterface)
-	cs.ReverseOp = "interface.unconfigure-interface"
 	cs.OperationParams = map[string]string{"interface": i.name}
 	if cfg.VLAN > 0 {
 		if err := i.createVLANMembership(cs, cfg.VLAN, cfg.Tagged); err != nil {
 			return nil, err
 		}
 		if cfg.Tagged {
-			cs.ReverseOp = "interface." + sonic.OpRemoveTrunkVLAN
 			cs.OperationParams["vlan_id"] = strconv.Itoa(cfg.VLAN)
 		}
 	} else if err := i.createRoutedAssociation(cs, cfg.VRF, cfg.IP); err != nil {
@@ -549,7 +547,6 @@ func (i *Interface) BindACL(ctx context.Context, aclName, direction string) (*Ch
 		[]string{"interface|" + i.name, aclKey(aclName)}); err != nil {
 		return nil, err
 	}
-	cs.ReverseOp = "interface.unbind-acl"
 	cs.OperationParams = map[string]string{"interface": i.name, "acl_name": aclName}
 
 	// ACLs are shared — collect port list from intents (this interface's

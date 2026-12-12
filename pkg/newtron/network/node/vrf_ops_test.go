@@ -2,8 +2,11 @@ package node
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/aldrin-isaac/newtron/pkg/util"
 )
 
 // TestUnbindIPVPN_SelfReferenceExcluded guards the reference scan in
@@ -53,8 +56,8 @@ func TestUnbindIPVPN_SelfReferenceExcluded(t *testing.T) {
 		if err == nil {
 			t.Fatal("UnbindIPVPN should refuse while a service binding references the VRF")
 		}
-		if !strings.Contains(err.Error(), "still reference it") {
-			t.Fatalf("unexpected error: %v", err)
+		if !errors.Is(err, util.ErrConflict) || !strings.Contains(err.Error(), "interface|Ethernet0|service") {
+			t.Fatalf("err = %v; want a conflict naming the binding", err)
 		}
 	})
 }

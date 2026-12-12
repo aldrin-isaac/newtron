@@ -101,7 +101,7 @@ func (n *Network) withWriteTarget(scope, instance string, fn func(specs *spec.Ov
 		// the read path (withReadTarget's ScopeZone case) — not the raw
 		// file-open error MutateZoneSpec would surface for a missing zone file.
 		if _, ok := n.loader.Zone(instance); !ok {
-			return &newtronErrors{notFound: true, resource: "zone", id: instance}
+			return &util.NotFoundError{Resource: "zone", Name: instance}
 		}
 		return n.loader.MutateZoneSpec(instance, func(z *spec.ZoneSpec) error {
 			return fn(&z.OverridableSpecs)
@@ -114,7 +114,7 @@ func (n *Network) withWriteTarget(scope, instance string, fn func(specs *spec.Ov
 			return fn(&p.OverridableSpecs)
 		})
 	default:
-		return &newtronErrors{notFound: true, resource: "scope", id: scope}
+		return &util.NotFoundError{Resource: "scope", Name: scope}
 	}
 }
 

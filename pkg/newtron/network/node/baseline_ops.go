@@ -28,7 +28,17 @@ type SetupDeviceOpts struct {
 // SetupVXLAN, ConfigureBGPOverlay, ConfigureRouteReflector) remain available as individual methods
 // but do NOT write intent records — SetupDevice is the intent-producing entry point.
 func (n *Node) SetupDevice(ctx context.Context, opts SetupDeviceOpts) (*ChangeSet, error) {
-	if err := n.precondition(sonic.OpSetupDevice, n.name).Result(); err != nil {
+	// The overlay is set up when a VTEP source is given or resolves.
+	overlay := opts.SourceIP != "" || (n.resolved != nil && n.resolved.VTEPSourceIP != "")
+
+	// Check what the sub-operations need from the node spec before anything is
+	// written, so a refusal leaves nothing behind — replay skips a refused intent
+	// and keeps whatever it had already rendered.
+	pc := n.precondition(sonic.OpSetupDevice, n.name).RequireBGPIdentity()
+	if overlay {
+		pc.RequireEVPNPeerASNs()
+	}
+	if err := pc.Result(); err != nil {
 		return nil, err
 	}
 
@@ -95,7 +105,7 @@ func (n *Node) SetupDevice(ctx context.Context, opts SetupDeviceOpts) (*ChangeSe
 	cs.Merge(bgpCS)
 
 	// 4. VXLAN + BGP overlay (optional — skip if no source IP and no resolved VTEP IP)
-	if opts.SourceIP != "" || (n.resolved != nil && n.resolved.VTEPSourceIP != "") {
+	if overlay {
 		vxlanCS, err := n.SetupVXLAN(ctx, opts.SourceIP)
 		if err != nil {
 			return nil, fmt.Errorf("setup-vxlan: %w", err)
@@ -160,20 +170,17 @@ func serializeRROpts(params map[string]string, rr *RouteReflectorOpts) {
 // ConfigureLoopback creates the Loopback0 interface with the device's loopback IP.
 // Reads the IP from the resolved nodeSpec — no vars indirection needed.
 func (n *Node) ConfigureLoopback(ctx context.Context) (*ChangeSet, error) {
-	if err := n.precondition("configure-loopback", "loopback").Result(); err != nil {
-		return nil, err
-	}
-
-	cs := NewChangeSet(n.name, "device.configure-loopback")
-	cs.ReverseOp = "device.remove-loopback"
-
 	loopbackIP := ""
 	if n.resolved != nil {
 		loopbackIP = n.resolved.LoopbackIP
 	}
-	if loopbackIP == "" {
-		return nil, fmt.Errorf("no loopback IP configured for device %s", n.name)
+	if err := n.precondition("configure-loopback", "loopback").
+		Check(loopbackIP != "", "loopback IP is known", fmt.Sprintf("set loopback_ip in %s's node spec", n.name)).
+		Result(); err != nil {
+		return nil, err
 	}
+
+	cs := NewChangeSet(n.name, "device.configure-loopback")
 
 	cs.Adds(createLoopbackConfig(loopbackIP))
 

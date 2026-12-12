@@ -137,8 +137,9 @@ operations like `SetupDevice` + `CreateVRF` + `BindIPVPN`).
 `deleteIntent(cs, resource)` removes an intent record.
 
 1. If the resource does not exist, silently returns (idempotent).
-2. **I5 check:** if `len(Children) > 0`, returns an error. Callers must
-   remove children explicitly before deleting a parent.
+2. **I5 check:** if `len(Children) > 0`, refuses with a `ConflictError`
+   (409) naming the children. Callers must remove children explicitly before
+   deleting a parent.
 3. For each parent: removes `resource` from `parent._children`, writes
    updated parent via `cs.Add` + `renderIntent`. Silently skips if a parent
    no longer exists (stale reference).
@@ -1045,7 +1046,7 @@ ACL rule within an ACL table.
 | **Resource key** | `"acl|" + tableName + "\|" + ruleName` |
 | **Operation** | `OpAddACLRule` (`"add-acl-rule"`) |
 | **Created by** | `AddACLRule()` in `acl_ops.go` |
-| **Deleted by** | `DeleteACLRule()` in `acl_ops.go`; `removeSharedACL()` cascade |
+| **Deleted by** | `RemoveACLRule()` in `acl_ops.go`; `removeSharedACL()` cascade |
 | **Reconstruct** | registry `Replay` (`op_registry.go`) → `n.AddACLRule(ctx, aclName, ruleName, config)` |
 | **Side effect** | No |
 

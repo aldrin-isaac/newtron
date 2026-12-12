@@ -1205,8 +1205,8 @@ is absent.
 The second: "the resource exists but can't be safely modified." The
 VRF has interfaces still bound to it. The IP-VPN has service bindings
 that reference it. The operation's subject is present, but acting on
-it would damage other consumers. This is a domain error — a plain
-error that describes the conflict.
+it would damage other consumers. This is a conflict — its own error
+kind, naming the consumers that still depend on the resource.
 
 The two must return different error types because callers respond to
 them differently. During normal interactive use, both are errors — the

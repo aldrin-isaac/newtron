@@ -32,14 +32,17 @@ func (n *Node) CreatePortChannel(ctx context.Context, name string, opts PortChan
 		return NewChangeSet(n.name, "device."+sonic.OpCreatePortChannel), nil
 	}
 
-	if err := n.precondition(sonic.OpCreatePortChannel, name).
-		RequirePortChannelNotExists(name).
-		Result(); err != nil {
+	pc := n.precondition(sonic.OpCreatePortChannel, name).RequirePortChannelNotExists(name)
+	for _, member := range opts.Members {
+		pc.RequireInterfaceExists(member).
+			RequireInterfaceNotPortChannelMember(member).
+			RequireInterfaceUnconfigured(member)
+	}
+	if err := pc.Result(); err != nil {
 		return nil, err
 	}
 
 	cs := NewChangeSet(n.name, "device."+sonic.OpCreatePortChannel)
-	cs.ReverseOp = "device.delete-portchannel"
 	cs.OperationParams = map[string]string{"name": name}
 
 	intentParams := map[string]string{sonic.FieldName: name}
@@ -82,12 +85,6 @@ func (n *Node) CreatePortChannel(ctx context.Context, name string, opts PortChan
 	// to add-portchannel-member (§27, §30). A denormalized `members` CSV on the LAG
 	// intent was invisible to those readers; child intents are not.
 	for _, member := range opts.Members {
-		if !n.InterfaceExists(member) {
-			return nil, fmt.Errorf("member interface %s does not exist", member)
-		}
-		if n.InterfaceIsPortChannelMember(member) {
-			return nil, fmt.Errorf("interface %s is already a PortChannel member", member)
-		}
 		cs.Adds(createPortChannelMemberConfig(name, member))
 		if err := n.writePortChannelMemberIntent(cs, name, member); err != nil {
 			return nil, err
@@ -155,20 +152,14 @@ func (n *Node) AddPortChannelMember(ctx context.Context, pcName, member string) 
 	pcName = util.NormalizeInterfaceName(pcName)
 	member = util.NormalizeInterfaceName(member)
 
-	// Member must be unconfigured — no active interface role (VRF, VLAN, service).
-	// A configured interface has an interface|{name} intent; reject if present.
-	if n.GetIntent("interface|"+member) != nil {
-		return nil, fmt.Errorf("interface %s has an active configuration — unconfigure it before adding to %s", member, pcName)
-	}
-
 	cs, err := n.op("add-portchannel-member", pcName, ChangeAdd,
 		func(pc *PreconditionChecker) {
 			pc.RequirePortChannelExists(pcName).
 				RequireInterfaceExists(member).
-				RequireInterfaceNotPortChannelMember(member)
+				RequireInterfaceNotPortChannelMember(member).
+				RequireInterfaceUnconfigured(member)
 		},
-		func() []sonic.Entry { return createPortChannelMemberConfig(pcName, member) },
-		"device.remove-portchannel-member")
+		func() []sonic.Entry { return createPortChannelMemberConfig(pcName, member) })
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +229,7 @@ func (n *Node) GetPortChannel(name string) (*PortChannelInfo, error) {
 
 	pcIntent := n.GetIntent("portchannel|" + name)
 	if pcIntent == nil {
-		return nil, fmt.Errorf("PortChannel %s not found", name)
+		return nil, &util.NotFoundError{Resource: "PortChannel", Name: name}
 	}
 
 	info := &PortChannelInfo{

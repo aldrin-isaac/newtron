@@ -169,11 +169,11 @@ The `parents` parameter may be nil or empty for root resources.
    - If exists and `parents` match existing `_parents` → idempotent update:
      replace params, preserve `_parents` and `_children`, skip parent
      registration (child is already in each parent's `_children`). Go to step 3.
-   - If exists and `parents` differ → return error (caller must delete and
-     recreate to change parents)
+   - If exists and `parents` differ → refuse with a precondition error
+     (caller must delete and recreate to change parents)
 2. For each parent P in `parents` (new intent only):
    - Read P's intent record from configDB
-   - If P does not exist → return error (I4 violated)
+   - If P does not exist → refuse with a precondition error (I4)
    - Append `resource` to P's `_children` CSV
    - Add updated P intent record to ChangeSet (via `cs.Add`)
    - Apply P update to the projection immediately (both modes — so
@@ -188,9 +188,10 @@ The `parents` parameter may be nil or empty for root resources.
 - Each parent's `_children` includes `resource`
 - I2 holds
 
-**Error format:**
+**Error format:** a precondition error (409) — the record the request needs
+does not exist:
 ```
-writeIntent "interface|Ethernet0": parent "vlan|100" does not exist
+precondition failed for device.create-vlan on vlan|100: parent record exists (vlan|100 needs device, which does not exist)
 ```
 
 ### 4.2 deleteIntent(cs, resource)
@@ -202,12 +203,13 @@ func (n *Node) deleteIntent(cs *ChangeSet, resource string) error
 ```
 
 **Preconditions:**
-- `_children` is empty (I5) — if the record exists and has children, error
+- `_children` is empty (I5) — if the record exists and has children, a
+  `ConflictError` (409): the record is in use
 - If the record does not exist, `deleteIntent` returns nil (idempotent no-op)
 
 **Actions:**
 1. Read own intent record; if nil → return nil (nothing to delete)
-2. If `_children` is non-empty → return error (I5 violated)
+2. If `_children` is non-empty → refuse with a `ConflictError` (I5)
 3. For each parent P in `_parents`:
    - Read P's intent record from configDB
    - Remove `resource` from P's `_children` CSV
@@ -221,13 +223,14 @@ func (n *Node) deleteIntent(cs *ChangeSet, resource string) error
 - No parent lists `resource` in `_children`
 - I2 and I3 hold
 
-**Error format:**
+**Error format:** a `ConflictError` (409), whose `references` — on the wire,
+in the error's `data` — list every child:
 ```
-deleteIntent "vlan|100": has children [interface|Ethernet0|vlan|100, macvpn|100]
+vlan '100' has 2 references: interface|Ethernet0|vlan|100, macvpn|100
 ```
 
-The error message lists all children, giving the caller explicit information
-about what must be removed first.
+It is a different error type from a missing record's precondition error, so a
+caller can tell "in use" from "absent" (DESIGN_PRINCIPLES_NEWTRON §13).
 
 ### 4.3 updateIntent — Eliminated
 
@@ -324,7 +327,7 @@ Node.BindMACVPN(100, 20100)         → macvpn|100, _parents: [vlan|100]  ✓
 
 Attempting child-first:
 ```
-ConfigureInterface(Eth0, VLAN=100)  → ERROR: parent vlan|100 does not exist
+ConfigureInterface(Eth0, VLAN=100)  → refused (409): vlan|100 does not exist
 ```
 
 ### 6.2 Deletion: Bottom-Up
@@ -420,28 +423,28 @@ Every destroy function follows the same pattern:
 
 ```go
 func (n *Node) DeleteVLAN(ctx context.Context, vlanID int) (*ChangeSet, error) {
-    resource := "vlan|" + strconv.Itoa(vlanID)
-    // Pre-check: refuse if children exist (I5) — fail before CONFIG_DB deletes
-    intent := n.GetIntent(resource)
-    if intent != nil && len(intent.Children) > 0 {
-        return nil, fmt.Errorf("deleteIntent %q: has children %v", resource, intent.Children)
+    intentKey := "vlan|" + strconv.Itoa(vlanID)
+    cs, err := n.op("delete-vlan", vlanResource(vlanID), ChangeDelete,
+        func(pc *PreconditionChecker) { pc.RequireVLANExists(vlanID) },
+        func() []sonic.Entry { return deleteVlanConfig(vlanID) })
+    if err != nil {
+        return nil, err
     }
-    cs, err := n.op("delete-vlan", func(cs *ChangeSet) error {
-        cs.Delete("VLAN", VLANName(vlanID))
-        return n.deleteIntent(cs, resource)
-    })
-    return cs, err
+    if err := n.deleteIntent(cs, intentKey); err != nil {
+        return nil, err // I5: a ConflictError naming the children
+    }
+    return cs, nil
 }
 ```
 
-The function pre-checks `_children` before calling `n.op()`, so no
-CONFIG_DB modifications are generated when children exist. Inside `n.op()`,
-the CONFIG_DB deletes and `deleteIntent` deregistration happen together
-in the same ChangeSet.
+The CONFIG_DB deletes and the `deleteIntent` deregistration build one
+ChangeSet. When `deleteIntent` refuses, the operation returns the error and
+nothing is delivered: `Execute` restores the intent DB, and the next
+operation rebuilds the projection from it.
 
 The function does not enumerate members, VNI mappings, IRBs, or any other
-child resources. If any children still exist, `deleteIntent` returns an error
-listing them. The caller must remove children first using their own domain
+child resources. If any children still exist, `deleteIntent` refuses with a
+`ConflictError` listing them. The caller must remove children first using their own domain
 reverse methods.
 
 This applies uniformly to all container resources:
@@ -974,7 +977,7 @@ ACL rule. Each rule has its own intent record as a child of the ACL table.
 | Action | Operation | Function | File |
 |--------|-----------|----------|------|
 | Create | add-acl-rule | `AddACLRule` | acl_ops.go |
-| Delete | delete-acl-rule | `DeleteACLRule` | acl_ops.go |
+| Delete | remove-acl-rule | `RemoveACLRule` | acl_ops.go |
 
 **Parents**: `[acl|NAME]`
 
@@ -1039,7 +1042,7 @@ Every intent resource key at a glance:
 | `interface\|Vlan{ID}` | `[vlan\|ID]` or `[vlan\|ID, vrf\|NAME]` | ConfigureIRB | UnconfigureIRB |
 | `ipvpn\|IPVPN` | `[vrf\|NAME]` | BindIPVPN | UnbindIPVPN |
 | `route\|VRF\|PREFIX` | `[vrf\|NAME]` or `[device]` | AddStaticRoute | RemoveStaticRoute |
-| `acl\|NAME\|RULE` | `[acl\|NAME]` | AddACLRule | DeleteACLRule |
+| `acl\|NAME\|RULE` | `[acl\|NAME]` | AddACLRule | RemoveACLRule |
 | `portchannel\|NAME\|MEMBER` | `[portchannel\|NAME]` | AddPortChannelMember | RemovePortChannelMember |
 
 ### 10.19 Visual DAG

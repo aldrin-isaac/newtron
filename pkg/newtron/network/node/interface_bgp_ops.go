@@ -99,7 +99,6 @@ func (i *Interface) AddBGPPeer(ctx context.Context, cfg DirectBGPPeerConfig) (*C
 	if err := n.writeIntent(cs, sonic.OpAddBGPPeer, "interface|"+i.name+"|bgp-peer", intentParams, i.bgpPeerParents()); err != nil {
 		return nil, err
 	}
-	cs.ReverseOp = "interface.remove-bgp-peer"
 	cs.OperationParams = map[string]string{"interface": i.name, "neighbor_ip": neighborIP}
 
 	if err := n.render(cs); err != nil {
@@ -182,7 +181,6 @@ func (i *Interface) UpdateBGPPeer(ctx context.Context, cfg DirectBGPPeerConfig) 
 	if err := n.writeIntent(cs, sonic.OpAddBGPPeer, intentKey, intentParams, i.bgpPeerParents()); err != nil {
 		return nil, err
 	}
-	cs.ReverseOp = "interface.remove-bgp-peer"
 	cs.OperationParams = map[string]string{"interface": i.name, "neighbor_ip": neighborIP}
 
 	if err := n.render(cs); err != nil {

@@ -18,10 +18,35 @@ var (
 	ErrConflict           = errors.New("conflict: referenced by other entities")
 )
 
+// NotFoundError reports that a named resource does not exist — a VLAN, VRF, or
+// LAG looked up by name, a zone or topology entry. It is the internal packages'
+// not-found: they cannot import the public newtron package, whose own
+// NotFoundError the public wrappers translate this into (404).
+//
+// A missing resource is a precondition failure (DESIGN_PRINCIPLES_NEWTRON §13,
+// "Two kinds of refusal"), so it unwraps to ErrPreconditionFailed: a caller that
+// tells "missing" from "in use" (ConflictError) sees it as missing.
+//
+// A spec missing from the loaded specs is spec.NotFoundError instead: replay
+// skips an intent that names one (an orphaned intent).
+type NotFoundError struct {
+	Resource string // resource kind, e.g. "VLAN", "zone"
+	Name     string // the name that did not resolve
+}
+
+func (e *NotFoundError) Error() string {
+	return fmt.Sprintf("%s '%s' not found", e.Resource, e.Name)
+}
+
+func (e *NotFoundError) Unwrap() error {
+	return ErrPreconditionFailed
+}
+
 // ConflictError indicates a requested mutation would violate an invariant
 // because of references from other entities. Examples: deleting a topology
 // device that has links still wired to it; deleting a profile that one or
-// more topology devices still reference. Operators resolve by removing the
+// more topology devices still reference; deleting a device record — a VLAN, a
+// VRF — while other intent records still depend on it. Operators resolve by removing the
 // referring entities first, or by passing force=true to cascade-delete them
 // along with the target (per DESIGN_PRINCIPLES §15 operational symmetry:
 // cascade is explicit, never implicit).

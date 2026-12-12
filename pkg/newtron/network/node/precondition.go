@@ -114,6 +114,18 @@ func (p *PreconditionChecker) RequireInterfaceNotPortChannelMember(name string) 
 	return p
 }
 
+// RequireInterfaceUnconfigured checks that an interface carries no configuration
+// of its own — no identity record, so no VLAN membership, routing, service,
+// binding, or property. A LAG member takes its configuration from the LAG.
+func (p *PreconditionChecker) RequireInterfaceUnconfigured(name string) *PreconditionChecker {
+	if p.node.GetIntent("interface|"+name) != nil {
+		p.errors = append(p.errors, util.NewPreconditionError(
+			p.operation, p.resource, "interface must be unconfigured",
+			fmt.Sprintf("interface '%s' has configuration of its own — unconfigure it first", name)))
+	}
+	return p
+}
+
 // RequireVLANExists checks that a VLAN exists by checking the intent DB.
 func (p *PreconditionChecker) RequireVLANExists(id int) *PreconditionChecker {
 	if p.node.GetIntent(fmt.Sprintf("vlan|%d", id)) == nil {
@@ -169,12 +181,57 @@ func (p *PreconditionChecker) RequireVTEPConfigured() *PreconditionChecker {
 	return p
 }
 
+// RequireBGPIdentity checks that the node's resolved spec gives BGP the identity
+// it runs under: an underlay ASN and a router ID (the loopback address).
+func (p *PreconditionChecker) RequireBGPIdentity() *PreconditionChecker {
+	resolved := p.node.resolved
+	if resolved == nil || resolved.UnderlayASN == 0 {
+		p.errors = append(p.errors, util.NewPreconditionError(
+			p.operation, p.resource, "underlay ASN is known",
+			fmt.Sprintf("set underlay_asn in %s's node spec", p.node.Name())))
+	}
+	if resolved == nil || resolved.RouterID == "" {
+		p.errors = append(p.errors, util.NewPreconditionError(
+			p.operation, p.resource, "router ID is known",
+			fmt.Sprintf("set loopback_ip in %s's node spec", p.node.Name())))
+	}
+	return p
+}
+
+// RequireEVPNPeerASNs checks that every EVPN overlay peer in the node's resolved
+// spec has an ASN to peer with.
+func (p *PreconditionChecker) RequireEVPNPeerASNs() *PreconditionChecker {
+	resolved := p.node.resolved
+	if resolved == nil {
+		return p
+	}
+	for _, peerIP := range resolved.BGPNeighbors {
+		if peerIP != resolved.LoopbackIP && resolved.BGPNeighborASNs[peerIP] == 0 {
+			p.errors = append(p.errors, util.NewPreconditionError(
+				p.operation, p.resource, "EVPN peer ASN is known",
+				fmt.Sprintf("no ASN resolves for EVPN peer %s — set underlay_asn in its node spec", peerIP)))
+		}
+	}
+	return p
+}
+
 // RequireACLTableExists checks that an ACL table exists by checking the intent DB.
 func (p *PreconditionChecker) RequireACLTableExists(name string) *PreconditionChecker {
 	if p.node.GetIntent(fmt.Sprintf("acl|%s", name)) == nil {
 		p.errors = append(p.errors, util.NewPreconditionError(
 			p.operation, p.resource, "ACL table must exist",
 			fmt.Sprintf("ACL table '%s' not found - create it first", name)))
+	}
+	return p
+}
+
+// RequireACLRuleExists checks that an ACL table holds the named rule, by checking
+// the intent DB.
+func (p *PreconditionChecker) RequireACLRuleExists(tableName, ruleName string) *PreconditionChecker {
+	if p.node.GetIntent(aclRuleKey(tableName, ruleName)) == nil {
+		p.errors = append(p.errors, util.NewPreconditionError(
+			p.operation, p.resource, "ACL rule must exist",
+			fmt.Sprintf("ACL table '%s' has no rule '%s'", tableName, ruleName)))
 	}
 	return p
 }

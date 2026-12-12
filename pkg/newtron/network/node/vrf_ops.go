@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,8 +25,7 @@ func (n *Node) CreateVRF(ctx context.Context, name string, opts VRFConfig) (*Cha
 	}
 	cs, err := n.op(sonic.OpCreateVRF, name, ChangeAdd,
 		nil,
-		func() []sonic.Entry { return createVrfConfig(name) },
-		"device.delete-vrf")
+		func() []sonic.Entry { return createVrfConfig(name) })
 	if err != nil {
 		return nil, err
 	}
@@ -46,13 +47,9 @@ func (n *Node) DeleteVRF(ctx context.Context, name string) (*ChangeSet, error) {
 		return nil, err
 	}
 
-	// Check no interfaces are bound to this VRF
-	vrfInfo, _ := n.GetVRF(name)
-	if vrfInfo != nil && len(vrfInfo.Interfaces) > 0 {
-		return nil, fmt.Errorf("cannot delete VRF %s — %d interface(s) still bound: %v — remove their services or VRF bindings first",
-			name, len(vrfInfo.Interfaces), vrfInfo.Interfaces)
-	}
-
+	// Whatever still uses the VRF — a routed interface, an IRB, a service, a static
+	// route, an IP-VPN binding — is a DAG child of vrf|<name>, so deleteIntent
+	// refuses while any remains and names them (I5).
 	cs := NewChangeSet(n.name, "device.delete-vrf")
 
 	cs.Deletes(createVrfConfig(name))
@@ -116,8 +113,7 @@ func (n *Node) BindIPVPN(ctx context.Context, ipvpnName, vrfName string) (*Chang
 		func(pc *PreconditionChecker) { pc.RequireVTEPConfigured().RequireVRFExists(vrfName) },
 		func() []sonic.Entry {
 			return bindIpvpnConfig(vrfName, ipvpnDef, resolved.UnderlayASN, resolved.RouterID)
-		},
-		"device.unbind-ipvpn")
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -165,26 +161,21 @@ func (n *Node) UnbindIPVPN(ctx context.Context, ipvpnName string) (*ChangeSet, e
 	if intent := n.GetIntent("ipvpn|" + ipvpnName); intent != nil {
 		vrfName = intent.Params[sonic.FieldVRFName]
 	}
-	if vrfName == "" {
-		return nil, fmt.Errorf("unbind-ipvpn: IP-VPN %q is not bound on this device (no ipvpn intent with a recorded VRF)", ipvpnName)
-	}
-	if err := n.precondition("unbind-ipvpn", ipvpnName).Result(); err != nil {
+	if err := n.precondition("unbind-ipvpn", ipvpnName).
+		Check(vrfName != "", "IP-VPN is bound", fmt.Sprintf("IP-VPN %q is not bound on this device", ipvpnName)).
+		Result(); err != nil {
 		return nil, err
 	}
 
-	// Refuse if any OTHER intent record still references this VRF (a service
-	// binding routing in it). The ipvpn intent being unbound records its own
-	// vrf_name too, so exclude it — otherwise the VPN's own binding reads as a
-	// consumer and no standalone unbind could ever proceed.
+	// Refuse while any OTHER intent record still references this VRF (a service
+	// binding routing in it) — the binding exists but is in use, a conflict. The
+	// ipvpn intent being unbound records its own vrf_name too, so exclude it —
+	// otherwise the VPN's own binding reads as a consumer and no standalone
+	// unbind could ever proceed.
 	refs := n.IntentsByParam(sonic.FieldVRFName, vrfName)
 	delete(refs, "ipvpn|"+ipvpnName)
 	if len(refs) > 0 {
-		var refNames []string
-		for resource := range refs {
-			refNames = append(refNames, resource)
-		}
-		return nil, fmt.Errorf("cannot unbind IP-VPN from VRF %s — %d service binding(s) still reference it: %v",
-			vrfName, len(refs), refNames)
+		return nil, &util.ConflictError{Resource: "IP-VPN", Name: ipvpnName, References: slices.Sorted(maps.Keys(refs))}
 	}
 
 	// Read L3VNI and L3VNI VLAN from the intent record — not from CONFIG_DB.
@@ -237,8 +228,7 @@ func (n *Node) AddStaticRoute(ctx context.Context, vrfName, prefix, nextHop stri
 			pc.Check(vrfName == "" || vrfName == "default" || n.GetIntent("vrf|"+vrfName) != nil,
 				"VRF must exist", fmt.Sprintf("VRF '%s' not found", vrfName))
 		},
-		func() []sonic.Entry { return createStaticRouteConfig(vrfName, prefix, nextHop, metric) },
-		"device.remove-static-route")
+		func() []sonic.Entry { return createStaticRouteConfig(vrfName, prefix, nextHop, metric) })
 	if err != nil {
 		return nil, err
 	}
@@ -280,15 +270,12 @@ func (n *Node) AddStaticRoute(ctx context.Context, vrfName, prefix, nextHop stri
 // (vrf, prefix) is immutable. Issue #227.
 func (n *Node) UpdateStaticRoute(ctx context.Context, vrfName, prefix, nextHop string, metric int) (*ChangeSet, error) {
 	resource := "route|" + vrfName + "|" + prefix
-	existing := n.GetIntent(resource)
-	if existing == nil {
-		return nil, fmt.Errorf("static route %s not found in VRF %s", prefix, vrfName)
-	}
-
 	cs, err := n.op(sonic.OpUpdateStaticRoute, prefix, ChangeAdd,
 		func(pc *PreconditionChecker) {
 			pc.Check(vrfName == "" || vrfName == "default" || n.GetIntent("vrf|"+vrfName) != nil,
-				"VRF must exist", fmt.Sprintf("VRF '%s' not found", vrfName))
+				"VRF must exist", fmt.Sprintf("VRF '%s' not found", vrfName)).
+				Check(n.GetIntent(resource) != nil, "static route must exist",
+					fmt.Sprintf("no static route %s in VRF %s", prefix, vrfName))
 		},
 		func() []sonic.Entry { return nil })
 	if err != nil {
@@ -360,7 +347,7 @@ func (n *Node) GetVRF(name string) (*VRFInfo, error) {
 
 	vrfIntent := n.GetIntent("vrf|" + name)
 	if vrfIntent == nil {
-		return nil, fmt.Errorf("VRF %s not found", name)
+		return nil, &util.NotFoundError{Resource: "VRF", Name: name}
 	}
 
 	info := &VRFInfo{Name: name}
@@ -373,16 +360,15 @@ func (n *Node) GetVRF(name string) (*VRFInfo, error) {
 		}
 	}
 
-	// Interfaces bound to this VRF — scan all intents with vrf param matching this name.
-	seen := make(map[string]bool)
-	for resource := range n.IntentsByParam(sonic.FieldVRF, name) {
-		parts := strings.SplitN(resource, "|", 2)
-		if len(parts) == 2 {
-			intfName := parts[1]
-			if !seen[intfName] {
-				seen[intfName] = true
-				info.Interfaces = append(info.Interfaces, intfName)
-			}
+	// The VRF's interfaces are the interface records that depend on it — a routed
+	// association (interface|<name>|routed), a service binding
+	// (interface|<name>|service), an IRB (interface|Vlan<id>) — named by the
+	// interface. Its other children (static routes, its IP-VPN binding) are not
+	// interfaces.
+	for _, child := range vrfIntent.Children {
+		parts := strings.Split(child, "|")
+		if parts[0] == "interface" && len(parts) > 1 && !slices.Contains(info.Interfaces, parts[1]) {
+			info.Interfaces = append(info.Interfaces, parts[1])
 		}
 	}
 

@@ -230,8 +230,13 @@ func (n *Node) Reconcile(ctx context.Context, opts ReconcileOpts) (*ReconcileRes
 	}, nil
 }
 
-// Interface returns a wrapped Interface for the given interface name.
+// Interface returns a wrapped Interface for the given interface name, or a
+// NotFoundError (404) when the device has no such interface — the resource every
+// /interfaces/{name} route addresses.
 func (n *Node) Interface(name string) (*Interface, error) {
+	if !n.internal.InterfaceExists(name) {
+		return nil, &NotFoundError{Resource: "interface", Name: name}
+	}
 	intf, err := n.internal.GetInterface(name)
 	if err != nil {
 		return nil, err
@@ -710,7 +715,7 @@ func (n *Node) RemoveACLRule(ctx context.Context, acl, ruleName string) error {
 	if err := n.gate(ctx, auth.PermACLModify, acl); err != nil {
 		return err
 	}
-	cs, err := n.internal.DeleteACLRule(ctx, acl, ruleName)
+	cs, err := n.internal.RemoveACLRule(ctx, acl, ruleName)
 	n.appendPending(cs)
 	return err
 }
@@ -1145,7 +1150,7 @@ func (n *Node) VLANStatus() ([]VLANStatusEntry, error) {
 func (n *Node) ShowVLAN(id int) (*VLANStatusEntry, error) {
 	vlan, err := n.internal.GetVLAN(id)
 	if err != nil {
-		return nil, err
+		return nil, translateInternalError(err)
 	}
 	entry := &VLANStatusEntry{
 		ID:          vlan.ID,
@@ -1195,7 +1200,7 @@ func (n *Node) VRFStatus() ([]VRFStatusEntry, error) {
 func (n *Node) ShowVRF(name string) (*VRFDetail, error) {
 	vrf, err := n.internal.GetVRF(name)
 	if err != nil {
-		return nil, err
+		return nil, translateInternalError(err)
 	}
 	detail := &VRFDetail{
 		Name:       vrf.Name,
@@ -1252,7 +1257,7 @@ func (n *Node) LAGStatus() ([]LAGStatusEntry, error) {
 func (n *Node) ShowLAGDetail(name string) (*LAGStatusEntry, error) {
 	pc, err := n.internal.GetPortChannel(name)
 	if err != nil {
-		return nil, err
+		return nil, translateInternalError(err)
 	}
 	entry := &LAGStatusEntry{
 		Name:          pc.Name,
@@ -1331,10 +1336,11 @@ func (n *Node) ShowACL(name string) (*ACLTableDetail, error) {
 
 // GetServiceBindingDetail returns the full service binding: name, IPs, VRF.
 func (n *Node) GetServiceBindingDetail(iface string) (*ServiceBindingDetail, error) {
-	intf, err := n.internal.GetInterface(iface)
+	wrapped, err := n.Interface(iface)
 	if err != nil {
 		return nil, err
 	}
+	intf := wrapped.internal
 	return &ServiceBindingDetail{
 		Service:     intf.ServiceName(),
 		IPAddresses: intf.IPAddresses(),
@@ -1344,10 +1350,11 @@ func (n *Node) GetServiceBindingDetail(iface string) (*ServiceBindingDetail, err
 
 // ShowInterfaceDetail returns all properties of a single interface.
 func (n *Node) ShowInterfaceDetail(name string) (*InterfaceDetail, error) {
-	intf, err := n.internal.GetInterface(name)
+	wrapped, err := n.Interface(name)
 	if err != nil {
 		return nil, err
 	}
+	intf := wrapped.internal
 	return &InterfaceDetail{
 		Name:        name,
 		AdminStatus: intf.AdminStatus(),

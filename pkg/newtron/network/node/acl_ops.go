@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -225,8 +224,7 @@ func (n *Node) CreateACL(ctx context.Context, name string, opts ACLConfig) (*Cha
 		func(pc *PreconditionChecker) { pc.RequireACLTableNotExists(name) },
 		func() []sonic.Entry {
 			return createAclTableConfig(name, opts.Type, opts.Stage, opts.Ports, opts.Description)
-		},
-		"device.delete-acl")
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +240,7 @@ func (n *Node) CreateACL(ctx context.Context, name string, opts ACLConfig) (*Cha
 func (n *Node) AddACLRule(ctx context.Context, tableName, ruleName string, opts ACLRuleConfig) (*ChangeSet, error) {
 	cs, err := n.op("add-acl-rule", tableName, ChangeAdd,
 		func(pc *PreconditionChecker) { pc.RequireACLTableExists(tableName) },
-		func() []sonic.Entry { return createAclRuleConfig(tableName, ruleName, opts) },
-		"device.remove-acl-rule")
+		func() []sonic.Entry { return createAclRuleConfig(tableName, ruleName, opts) })
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +283,7 @@ func (n *Node) AddACLRule(ctx context.Context, tableName, ruleName string, opts 
 
 // UpdateACLRule atomically mutates an existing ACL rule under the per-device
 // intent lock — eliminates the read-modify-write window that AddACLRule +
-// DeleteACLRule + AddACLRule exposes today (packet leak during the rebuild
+// RemoveACLRule + AddACLRule exposes today (packet leak during the rebuild
 // window, plus rule ordering renumbers required the remove+add dance).
 //
 // Reads the existing intent record by ruleName and emits a single
@@ -299,13 +296,10 @@ func (n *Node) AddACLRule(ctx context.Context, tableName, ruleName string, opts 
 // not update. Issue #227.
 func (n *Node) UpdateACLRule(ctx context.Context, tableName, ruleName string, opts ACLRuleConfig) (*ChangeSet, error) {
 	resource := aclRuleKey(tableName, ruleName)
-	existing := n.GetIntent(resource)
-	if existing == nil {
-		return nil, fmt.Errorf("rule %s not found in ACL table %s", ruleName, tableName)
-	}
-
 	cs, err := n.op(sonic.OpUpdateACLRule, tableName, ChangeAdd,
-		func(pc *PreconditionChecker) { pc.RequireACLTableExists(tableName) },
+		func(pc *PreconditionChecker) {
+			pc.RequireACLTableExists(tableName).RequireACLRuleExists(tableName, ruleName)
+		},
 		func() []sonic.Entry { return nil })
 	if err != nil {
 		return nil, err
@@ -354,15 +348,12 @@ func (n *Node) UpdateACLRule(ctx context.Context, tableName, ruleName string, op
 	return cs, nil
 }
 
-// DeleteACLRule removes a single rule from an ACL table.
-func (n *Node) DeleteACLRule(ctx context.Context, tableName, ruleName string) (*ChangeSet, error) {
-	// Verify rule exists via intent DB
-	if n.GetIntent(aclRuleKey(tableName, ruleName)) == nil {
-		return nil, fmt.Errorf("rule %s not found in ACL table %s", ruleName, tableName)
-	}
-
-	cs, err := n.op("delete-acl-rule", tableName, ChangeDelete,
-		func(pc *PreconditionChecker) { pc.RequireACLTableExists(tableName) },
+// RemoveACLRule removes a single rule from an ACL table.
+func (n *Node) RemoveACLRule(ctx context.Context, tableName, ruleName string) (*ChangeSet, error) {
+	cs, err := n.op("remove-acl-rule", tableName, ChangeDelete,
+		func(pc *PreconditionChecker) {
+			pc.RequireACLTableExists(tableName).RequireACLRuleExists(tableName, ruleName)
+		},
 		func() []sonic.Entry { return deleteAclRuleConfig(tableName, ruleName) })
 	if err != nil {
 		return nil, err
@@ -373,7 +364,7 @@ func (n *Node) DeleteACLRule(ctx context.Context, tableName, ruleName string) (*
 		return nil, err
 	}
 
-	util.WithDevice(n.name).Infof("Deleted rule %s from ACL table %s", ruleName, tableName)
+	util.WithDevice(n.name).Infof("Removed rule %s from ACL table %s", ruleName, tableName)
 	return cs, nil
 }
 

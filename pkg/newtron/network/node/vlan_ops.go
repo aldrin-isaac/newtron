@@ -25,8 +25,7 @@ func (n *Node) CreateVLAN(ctx context.Context, vlanID int, opts VLANConfig) (*Ch
 		func(pc *PreconditionChecker) {
 			pc.Check(vlanID >= 1 && vlanID <= 4094, "valid VLAN ID", fmt.Sprintf("must be 1-4094, got %d", vlanID))
 		},
-		func() []sonic.Entry { return createVlanConfig(vlanID, opts) },
-		"device.delete-vlan")
+		func() []sonic.Entry { return createVlanConfig(vlanID, opts) })
 	if err != nil {
 		return nil, err
 	}
@@ -47,18 +46,11 @@ func (n *Node) CreateVLAN(ctx context.Context, vlanID int, opts VLANConfig) (*Ch
 	return cs, nil
 }
 
-// DeleteVLAN removes a VLAN from this device.
-// Checks DAG children first (I5) — if children exist, returns an error
-// before issuing any CONFIG_DB deletes.
+// DeleteVLAN removes a VLAN from this device. It is refused while anything still
+// depends on the VLAN (I5 — a member, an IRB, a MAC-VPN binding); deleteIntent
+// names them.
 func (n *Node) DeleteVLAN(ctx context.Context, vlanID int) (*ChangeSet, error) {
 	intentKey := "vlan|" + strconv.Itoa(vlanID)
-
-	// Pre-check: if intent has children, deleteIntent would fail (I5).
-	// Check here so we fail before n.op() issues CONFIG_DB deletes.
-	if intent := n.GetIntent(intentKey); intent != nil && len(intent.Children) > 0 {
-		return nil, fmt.Errorf("deleteIntent %q: has children %v", intentKey, intent.Children)
-	}
-
 	cs, err := n.op("delete-vlan", vlanResource(vlanID), ChangeDelete,
 		func(pc *PreconditionChecker) { pc.RequireVLANExists(vlanID) },
 		func() []sonic.Entry { return deleteVlanConfig(vlanID) })
@@ -95,8 +87,7 @@ func (n *Node) ConfigureIRB(ctx context.Context, vlanID int, opts IRBConfig) (*C
 				pc.RequireVRFExists(opts.VRF)
 			}
 		},
-		func() []sonic.Entry { return createSviConfig(vlanID, opts) },
-		"device.unconfigure-irb")
+		func() []sonic.Entry { return createSviConfig(vlanID, opts) })
 	if err != nil {
 		return nil, err
 	}
@@ -133,13 +124,13 @@ func (n *Node) ConfigureIRB(ctx context.Context, vlanID int, opts IRBConfig) (*C
 // is a teardown-replace by nature — unconfigure-irb + configure-irb states
 // that intent honestly (§48: the delivery must match the intent).
 func (n *Node) UpdateIRB(ctx context.Context, vlanID int, opts IRBConfig) (*ChangeSet, error) {
-	if err := n.precondition(sonic.OpUpdateIRB, vlanResource(vlanID)).Result(); err != nil {
-		return nil, err
-	}
 	intentKey := "interface|" + VLANName(vlanID)
 	intent := n.GetIntent(intentKey)
-	if intent == nil || intent.Operation != sonic.OpConfigureIRB {
-		return nil, fmt.Errorf("no operator-authored IRB for VLAN %d — use configure-irb first", vlanID)
+	if err := n.precondition(sonic.OpUpdateIRB, vlanResource(vlanID)).
+		Check(intent != nil && intent.Operation == sonic.OpConfigureIRB, "IRB is operator-authored",
+			fmt.Sprintf("VLAN %d has no IRB authored by configure-irb — use configure-irb first", vlanID)).
+		Result(); err != nil {
+		return nil, err
 	}
 
 	oldVRF := intent.Params[sonic.FieldVRF]
@@ -154,7 +145,8 @@ func (n *Node) UpdateIRB(ctx context.Context, vlanID int, opts IRBConfig) (*Chan
 		return NewChangeSet(n.name, "device."+sonic.OpUpdateIRB), nil
 	}
 	if opts.IPAddress != "" && !util.IsValidIPv4CIDR(opts.IPAddress) {
-		return nil, fmt.Errorf("invalid IP address: %s", opts.IPAddress)
+		return nil, &util.ValidationError{Field: "ip_address", Errors: []string{
+			fmt.Sprintf("invalid IP address: %s", opts.IPAddress)}}
 	}
 
 	cs := NewChangeSet(n.name, "device."+sonic.OpUpdateIRB)
@@ -196,7 +188,6 @@ func (n *Node) UpdateIRB(ctx context.Context, vlanID int, opts IRBConfig) (*Chan
 	}, intent.Parents); err != nil {
 		return nil, err
 	}
-	cs.ReverseOp = "device.unconfigure-irb"
 	cs.OperationParams = map[string]string{"vlan_id": strconv.Itoa(vlanID)}
 
 	if err := n.render(cs); err != nil {
@@ -209,14 +200,12 @@ func (n *Node) UpdateIRB(ctx context.Context, vlanID int, opts IRBConfig) (*Chan
 // UnconfigureIRB removes a VLAN's IRB (Integrated Routing and Bridging) interface configuration.
 // Reads the intent record to determine what was applied (VRF, IP, anycast MAC).
 func (n *Node) UnconfigureIRB(ctx context.Context, vlanID int) (*ChangeSet, error) {
-	if err := n.precondition("unconfigure-irb", vlanResource(vlanID)).Result(); err != nil {
-		return nil, err
-	}
-
 	intentKey := "interface|" + VLANName(vlanID)
 	intent := n.GetIntent(intentKey)
-	if intent == nil {
-		return nil, fmt.Errorf("no IRB intent for VLAN %d", vlanID)
+	if err := n.precondition("unconfigure-irb", vlanResource(vlanID)).
+		Check(intent != nil, "IRB exists", fmt.Sprintf("VLAN %d has no IRB", vlanID)).
+		Result(); err != nil {
+		return nil, err
 	}
 
 	cs := NewChangeSet(n.name, "device.unconfigure-irb")
@@ -300,7 +289,7 @@ func (n *Node) GetVLAN(id int) (*VLANInfo, error) {
 
 	vlanIntent := n.GetIntent("vlan|" + strconv.Itoa(id))
 	if vlanIntent == nil {
-		return nil, fmt.Errorf("VLAN %d not found", id)
+		return nil, &util.NotFoundError{Resource: "VLAN", Name: strconv.Itoa(id)}
 	}
 
 	info := &VLANInfo{ID: id, Name: vlanIntent.Params[sonic.FieldDescription]}

@@ -13,6 +13,7 @@ import (
 	netpkg "github.com/aldrin-isaac/newtron/pkg/newtron/network"
 	"github.com/aldrin-isaac/newtron/pkg/newtron/secret"
 	"github.com/aldrin-isaac/newtron/pkg/newtron/spec"
+	"github.com/aldrin-isaac/newtron/pkg/util"
 )
 
 // Network is the top-level API entry point.
@@ -303,21 +304,13 @@ func (net *Network) DeleteTopologyLink(ctx context.Context, endpoint string) err
 	return translateInternalError(net.internal.DeleteTopologyLink(endpoint))
 }
 
-// translateInternalError converts errors that surface from the internal
-// network package's typed error vocab (which can't import this package to
-// avoid a circular import) into the public newtron error vocab (NotFoundError
-// and friends) callers expect. Pass-through for everything else.
+// translateInternalError converts the internal packages' not-found
+// (*util.NotFoundError — they cannot import this package) into the public
+// NotFoundError callers expect. Pass-through for everything else.
 func translateInternalError(err error) error {
-	if err == nil {
-		return nil
-	}
-	type notFounder interface {
-		IsNotFound() bool
-		Resource() string
-		ID() string
-	}
-	if nf, ok := err.(notFounder); ok && nf.IsNotFound() {
-		return &NotFoundError{Resource: nf.Resource(), Name: nf.ID()}
+	var nf *util.NotFoundError
+	if errors.As(err, &nf) {
+		return &NotFoundError{Resource: nf.Resource, Name: nf.Name}
 	}
 	return err
 }

@@ -88,21 +88,13 @@ func (n *Node) BGPNeighborExists(neighborIP string) bool {
 // This is a lightweight primitive that only sets up the BGP instance itself,
 // without adding any peers. Use bgp-add-peer / setup-evpn for peers.
 func (n *Node) ConfigureBGP(ctx context.Context) (*ChangeSet, error) {
-	if err := n.precondition("configure-bgp", "bgp").Result(); err != nil {
+	if err := n.precondition("configure-bgp", "bgp").RequireBGPIdentity().Result(); err != nil {
 		return nil, err
 	}
-
 	resolved := n.Resolved()
-	if resolved.UnderlayASN == 0 {
-		return nil, fmt.Errorf("underlay_asn not set in node spec")
-	}
-	if resolved.RouterID == "" {
-		return nil, fmt.Errorf("router_id not set in node spec")
-	}
 
 	asnStr := fmt.Sprintf("%d", resolved.UnderlayASN)
 	cs := NewChangeSet(n.name, "device.configure-bgp")
-	cs.ReverseOp = "device.remove-bgp-globals"
 
 	// bgpcfgd requires DEVICE_METADATA["localhost"]["bgp_asn"] and
 	// DEVICE_METADATA["localhost"]["type"] as explicit dependencies.
@@ -152,16 +144,15 @@ func (n *Node) AddBGPEVPNPeer(ctx context.Context, neighborIP string, asn int, d
 		return nil, &util.ValidationError{Field: "neighbor_ip", Errors: []string{
 			fmt.Sprintf("invalid neighbor IP: %s", neighborIP)}}
 	}
-	if err := n.precondition(sonic.OpAddBGPEVPNPeer, neighborIP).
-		RequireBGPPeerNotExists(neighborIP).Result(); err != nil {
-		return nil, err
-	}
-
-	// EVPN peer group required (created by ConfigureBGPOverlay, called by SetupDevice with source_ip).
-	// Check device intent for source_ip — if present, SetupDevice ran ConfigureBGPOverlay which created the peer group.
+	// The EVPN peer group is created by ConfigureBGPOverlay, which SetupDevice runs
+	// when given a source_ip — so a device intent recording one has the group.
 	deviceIntent := n.GetIntent("device")
-	if deviceIntent == nil || deviceIntent.Params["source_ip"] == "" {
-		return nil, fmt.Errorf("EVPN peer group does not exist; run setup-device with source_ip first")
+	if err := n.precondition(sonic.OpAddBGPEVPNPeer, neighborIP).
+		RequireBGPPeerNotExists(neighborIP).
+		Check(deviceIntent != nil && deviceIntent.Params["source_ip"] != "", "EVPN peer group exists",
+			"run setup-device with a source_ip first").
+		Result(); err != nil {
+		return nil, err
 	}
 	config := CreateBGPNeighborConfig(neighborIP, asn, "", BGPNeighborOpts{
 		Description:  description,
@@ -203,13 +194,11 @@ func (n *Node) AddBGPEVPNPeer(ctx context.Context, neighborIP string, asn int, d
 // Per §47 (CONFIG_DB Composite Key Is the Identity) the key
 // (default, neighbor_ip) is immutable. Issue #227.
 func (n *Node) UpdateBGPEVPNPeer(ctx context.Context, neighborIP string, asn int, description string, evpn bool) (*ChangeSet, error) {
-	if err := n.precondition(sonic.OpUpdateBGPEVPNPeer, neighborIP).Result(); err != nil {
-		return nil, err
-	}
 	resource := "evpn-peer|" + neighborIP
-	existing := n.GetIntent(resource)
-	if existing == nil {
-		return nil, fmt.Errorf("EVPN peer %s not found", neighborIP)
+	if err := n.precondition(sonic.OpUpdateBGPEVPNPeer, neighborIP).
+		Check(n.GetIntent(resource) != nil, "EVPN peer exists", fmt.Sprintf("no EVPN peer %s", neighborIP)).
+		Result(); err != nil {
+		return nil, err
 	}
 
 	config := CreateBGPNeighborConfig(neighborIP, asn, "", BGPNeighborOpts{
@@ -271,12 +260,10 @@ func (n *Node) RemoveBGPEVPNPeer(ctx context.Context, neighborIP string) (*Chang
 // Does NOT touch l2vpn_evpn AF or EVPN neighbors (owned by TeardownBGPOverlay).
 // Does NOT touch per-VRF BGP_GLOBALS (owned by UnbindIPVPN/DeleteVRF).
 func (n *Node) RemoveBGPGlobals(ctx context.Context) (*ChangeSet, error) {
-	if err := n.precondition("remove-bgp-globals", "bgp").Result(); err != nil {
+	if err := n.precondition("remove-bgp-globals", "bgp").
+		Check(n.BGPConfigured(), "BGP is configured", fmt.Sprintf("BGP is not configured on %s", n.name)).
+		Result(); err != nil {
 		return nil, err
-	}
-
-	if !n.BGPConfigured() {
-		return nil, fmt.Errorf("BGP is not configured on %s", n.name)
 	}
 
 	cs := NewChangeSet(n.name, "device.remove-bgp-globals")
@@ -306,20 +293,18 @@ func (n *Node) RemoveBGPGlobals(ctx context.Context) (*ChangeSet, error) {
 // Called by SetupDevice after SetupVXLAN to separate data-plane (VXLAN) from
 // control-plane (BGP EVPN) concerns.
 func (n *Node) ConfigureBGPOverlay(ctx context.Context, sourceIP string) (*ChangeSet, error) {
-	if err := n.precondition("configure-bgp-overlay", "bgp").Result(); err != nil {
-		return nil, err
-	}
-
 	resolved := n.Resolved()
 	if sourceIP == "" {
 		sourceIP = resolved.VTEPSourceIP
 	}
-	if sourceIP == "" {
-		return nil, fmt.Errorf("no VTEP source IP available (specify sourceIP or set loopback_ip in the node spec)")
+	if err := n.precondition("configure-bgp-overlay", "bgp").
+		Check(sourceIP != "", "VTEP source IP is known", "pass a source IP, or set loopback_ip in the node spec").
+		RequireEVPNPeerASNs().
+		Result(); err != nil {
+		return nil, err
 	}
 
 	cs := NewChangeSet(n.name, "device.configure-bgp-overlay")
-	cs.ReverseOp = "device.teardown-bgp-overlay"
 
 	// EVPN address-family on the default VRF's BGP instance.
 	// BGP_GLOBALS|default is already created by ConfigureBGP (called earlier
@@ -356,9 +341,6 @@ func (n *Node) ConfigureBGPOverlay(ctx context.Context, sourceIP string) (*Chang
 
 		// Use peer's ASN for eBGP overlay (all-eBGP design; docs/rca/026-bgp-all-ebgp-design.md).
 		peerASN := resolved.BGPNeighborASNs[rrIP]
-		if peerASN == 0 {
-			return nil, fmt.Errorf("no ASN found for EVPN peer %s", rrIP)
-		}
 
 		if n.BGPNeighborExists(rrIP) {
 			// Neighbor exists (e.g., provisioner created it without EVPN AF).
@@ -442,11 +424,11 @@ func (n *Node) ConfigureRouteReflector(ctx context.Context, opts RouteReflectorO
 	if err := n.precondition("configure-route-reflector", "bgp").Result(); err != nil {
 		return nil, err
 	}
-	if opts.LocalASN == 0 {
-		return nil, fmt.Errorf("route reflector requires local ASN")
-	}
-	if opts.ClusterID == "" {
-		return nil, fmt.Errorf("route reflector requires cluster ID")
+	v := &util.ValidationBuilder{}
+	v.Add(opts.LocalASN != 0, "route reflector requires a local ASN")
+	v.Add(opts.ClusterID != "", "route reflector requires a cluster ID")
+	if err := v.Build(); err != nil {
+		return nil, err
 	}
 
 	cs := NewChangeSet(n.name, "device.configure-route-reflector")
@@ -515,7 +497,8 @@ func generateBGPPeeringConfig(svc *spec.ServiceSpec, ipAddress string,
 		var err error
 		peerIP, err = util.DeriveNeighborIP(ipAddress)
 		if err != nil {
-			return nil, fmt.Errorf("could not derive BGP peer IP: %w", err)
+			return nil, &util.ValidationError{Field: "ip_address", Errors: []string{
+				fmt.Sprintf("cannot derive a BGP peer from %s: %v", ipAddress, err)}}
 		}
 	}
 	if peerIP == "" {
@@ -538,12 +521,14 @@ func generateBGPPeeringConfig(svc *spec.ServiceSpec, ipAddress string,
 		fmt.Sscanf(routing.PeerAS, "%d", &peerAS)
 	}
 	if peerAS == 0 {
-		return nil, fmt.Errorf("could not determine BGP peer AS for service routing")
+		return nil, util.NewPreconditionError(sonic.OpApplyService, "routing", "service routing names a peer AS",
+			`the service's routing block sets no peer_as — set a number, or "request" to take it at apply time`)
 	}
 
 	// All-eBGP design: UnderlayASN is required
 	if underlayASN == 0 {
-		return nil, fmt.Errorf("device has no AS number configured (underlay_asn required): %w", util.ErrPreconditionFailed)
+		return nil, util.NewPreconditionError(sonic.OpApplyService, "bgp", "underlay ASN is known",
+			"set underlay_asn in the node spec")
 	}
 
 	localIP, _ := util.SplitIPMask(ipAddress)

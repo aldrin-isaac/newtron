@@ -81,7 +81,6 @@ func (i *Interface) BindQoS(ctx context.Context, policyName string) (*ChangeSet,
 	if err := i.createQoSBindingIntent(cs, policyName); err != nil {
 		return nil, err
 	}
-	cs.ReverseOp = "interface." + sonic.OpUnbindQoS
 	cs.OperationParams = map[string]string{"interface": i.name}
 
 	// Generate device-wide entries (DSCP_TO_TC_MAP, TC_TO_QUEUE_MAP, SCHEDULER, WRED_PROFILE)

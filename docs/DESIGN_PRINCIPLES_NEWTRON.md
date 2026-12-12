@@ -1062,8 +1062,9 @@ is absent.
 The second: "the resource exists but can't be safely modified." The
 VRF has interfaces still bound to it. The IP-VPN has service bindings
 that reference it. The operation's subject is present, but acting on
-it would damage other consumers. This is a domain error — a plain
-`fmt.Errorf` that describes the conflict.
+it would damage other consumers. This is a `ConflictError` that names
+those consumers — the same type a spec delete refused for its references
+returns.
 
 The two must return different error types because callers respond to
 them differently. During normal interactive use, both are errors — the
@@ -1075,9 +1076,13 @@ stop and let the operator investigate.
 
 Every "resource not found" check — whether in the `PreconditionChecker`
 (`RequireVLANExists`), a lookup method (`GetInterface`), or an inline
-existence check — must return `PreconditionError`. This is not a style
-choice. Any code path that needs to distinguish "missing" from
-"conflicting" depends on the error type to make that distinction. A
+existence check — must return a precondition failure: `PreconditionError`,
+or, from a lookup by name, the `NotFoundError` that unwraps to the same
+sentinel and lets a read of an absent resource answer 404. Both kinds of
+refusal answer 409 to a write; the type, not the status, tells them apart.
+This is not a style choice. Any code path that needs to distinguish
+"missing" from "conflicting" depends on the error type to make that
+distinction. A
 lookup that returns `fmt.Errorf("not found")` is indistinguishable from
 a lookup that returns `fmt.Errorf("still in use")` — and a recovery
 path that cannot tell them apart must treat both as fatal, losing the
