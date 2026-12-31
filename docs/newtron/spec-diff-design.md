@@ -68,10 +68,10 @@ An edit to such content is not a reason to refuse writes.
 
 State today (`DESIGN_PRINCIPLES_NEWTRON.md` §25): deployed objects do not yet stay as
 deployed. An edited filter moves the expected object name for every service that
-uses it, so the guard refuses there too. None of the three designs below treats this
-case separately. In Design C a service record's declared inputs include its filter,
-so a filter edit marks the record behind. Whether it should is not decided in this
-document.
+uses it, so the guard refuses there too, and each design below would report that
+refusal as behind. None of the designs needs a rule of its own for this case: each
+classifies only when the drift is non-empty, and once deployed objects stay as
+deployed a filter edit produces no drift.
 
 ## The comparison, stated precisely
 
@@ -418,8 +418,10 @@ The two ways out:
   current one and the diff is empty, so the next write proceeds.
 
 Restoring applies when the input that moved is a definition or a node value. When
-it is the build, there is no definition to restore, and the plan does not yet say
-what the refusal names then.
+it is the build — a newtron release that renders the same specs differently, the
+second cause of "behind" above — there is no definition to restore; the equivalent
+is running the earlier release. The refusal text below does not distinguish that
+case.
 
 ### The digest
 

@@ -774,7 +774,10 @@ briefs > memory**
 - **The project's statement of what it is for** comes next, where a project has
   one. Principles serve it.
 - **Principles and architecture documents** are the specification. Code that
-  does otherwise is not evidence that the rule is stale (§8).
+  does otherwise is not evidence that the rule is stale (§8). Neither kind
+  outranks the other. If a principle and an architecture document differ, stop
+  and resolve the difference: report both passages to the project owner, and do
+  nothing that depends on either until the two agree.
 - **CLAUDE.md is a derivative summary** of those documents, and a rule in its own
   right only for the procedures and checks it states itself. When acting on a
   rule CLAUDE.md summarizes, read the source it cites and act on the source.

@@ -800,8 +800,11 @@ Lock(ctx)
 ```
 
 **State today.** The guard is skipped when an actuated node holds no intent
-records: with nothing deployed there is nothing for the device to have
-drifted from, and the rows a fresh device carries are not compared.
+records, and the rows the device carries are then not compared. This is
+not intended: the guard should run there too. A switch can hold no records
+because someone deleted the `NEWTRON_INTENT` table, and such a switch
+still carries everything that was deployed on it; today a write to it
+proceeds unchecked. The code is not yet changed.
 
 Actor serialization ensures one writer per device. After writes,
 `render(cs)` keeps the projection in sync. External CONFIG_DB edits
@@ -1156,9 +1159,9 @@ This document traces how the code carries out rules that
 `DESIGN_PRINCIPLES.md` states, and it states the pipeline's own rules: what
 happens, in what order, and through which entry point. It does not
 supersede any principle. `docs/newtron-foundation-patterns.md` stands above both.
-Where this document and a principle seem to differ, that is a difference
-to report (`docs/ai-instructions.md` §20), and neither document settles
-it.
+Where this document and a principle differ, stop and resolve the
+difference (`docs/ai-instructions.md` §20). Neither document settles it
+on its own, and work that depends on either waits until the two agree.
 
 | This document | Principle it traces (`DESIGN_PRINCIPLES.md`) |
 |---------------|----------------------------------------------|

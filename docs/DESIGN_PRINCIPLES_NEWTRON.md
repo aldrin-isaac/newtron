@@ -704,6 +704,11 @@ the device was edited, a deployed definition was edited, or newtron's own
 code now produces different rows. `docs/newtron/spec-diff-design.md`
 describes designs for telling them apart; none is built.
 
+**State today.** `Lock` runs the drift check only when the Node holds at
+least one intent record. It should run without that condition: a device
+whose `NEWTRON_INTENT` table was deleted holds no records, still carries
+what was deployed, and is written to unchecked.
+
 ## 22. What a Record Holds — Its Own Values, and References Upward
 
 *Principle: `DESIGN_PRINCIPLES.md` §22.*
