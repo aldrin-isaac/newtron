@@ -50,9 +50,14 @@ step progresses.
    (Pin to the `202505` stable branch — the same image `scripts/getting-started.sh` uses. The `master` build at any given moment may fail to boot or include behavior that hasn't been validated by the newtrun suites.)
 4. Start the aggregated server: `bin/newt-server &` (runs newtron + newtrun + newtlab engines in one process on `:18080`; auto-discovers every `networks/<name>/topology.json` and registers each as a network; see [`docs/newt-server.md`](docs/newt-server.md)). Server must start before the deploy so `bin/newtlab deploy --monitor` can read live link telemetry — `newtlink` pushes per-link byte counters to newt-server every 5 seconds and the deploy monitor renders them. Wait ~2 seconds after the `&` then verify with `kill -0 <pid>` before proceeding.
 5. Deploy a single-switch lab: `bin/newtlab deploy 1node-vs --monitor`
-6. Run a first operation to prove it works:
+6. Run a first operation to prove it works. The CLI works on one network at a
+   time; without `NEWTRON_NETWORK_ID` (or `-N`) it uses the network named `default`,
+   which has no `switch1`. `device setup` writes the device record that a service
+   attaches to; without it the service apply is refused.
    ```
+   export NEWTRON_NETWORK_ID=1node-vs
    bin/newtron switch1 init
+   bin/newtron switch1 device setup --bgp-asn 65001 --type LeafRouter --hwsku Force10-S6000 -x
    bin/newtron switch1 service apply Ethernet0 transit --ip 10.1.0.0/31 --peer-as 65002
    ```
 7. Read `docs/using-claude-with-newtron.md` to orient for ongoing work

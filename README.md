@@ -46,9 +46,9 @@ low-friction way to kick the tires with SONiC.
 </p>
 
 **newtron** explores safe, opinionated network automation for SONiC.
-Every unit of configuration gets one pattern — validated before writing,
-applied atomically, verified after, and reversible by design. **newtron**
-is also about making SONiC accessible to more people.
+Every unit of configuration gets one pattern — validated before it is
+written, verified after, and reversible by design. **newtron** is also
+about making SONiC accessible to more people.
 
 Every piece of SONiC configuration — a VLAN, a BGP session, a service
 binding, an ACL — can be configured many ways. **newtron** offers one
@@ -56,13 +56,14 @@ pattern for each. The pattern is the opinion. What you build from those
 patterns — the topology, the overlays, the scale — is your design.
 
 **newtron** doesn't just generate configuration — it delivers each
-primitive safely. Every CONFIG_DB entry is validated against SONiC's
-YANG schema before it reaches the device — invalid values never land.
-Entries are applied atomically — partial state never accumulates.
-Every write is verified by re-reading what was written — silent
-failures don't go unnoticed. Each operation records what it did so
-the reverse can undo it cleanly — even if the spec has changed or
-other operations have modified the device since.
+primitive safely. Every CONFIG_DB entry is validated against a schema
+derived from SONiC's YANG models before it reaches the device — invalid
+values never land. Every write is verified by re-reading what was
+written — silent failures don't go unnoticed. Each operation records
+what it did on the device itself, and has an opposite that removes what
+it created. A change that is interrupted part-way does not hide: the
+device no longer matches its own records, and **newtron** refuses to
+write to it again until the two agree.
 
 ## Have 10 Minutes? See It Work
 
@@ -100,8 +101,15 @@ sleep 2 && kill -0 $NEWT_SERVER_PID || { echo "newt-server failed to start"; exi
 # 4. Deploy a single-switch lab
 bin/newtlab deploy 1node-vs --monitor  # live status during deploy
 
-# 5. Initialize the device and apply a service
+# 5. Tell the newtron CLI which network to work on
+export NEWTRON_NETWORK_ID=1node-vs
+
+# 6. Prepare the switch: put SONiC in the mode newtron needs, then write
+#    the device baseline (identity, loopback, BGP) that services build on
 bin/newtron switch1 init
+bin/newtron switch1 device setup --bgp-asn 65001 --type LeafRouter --hwsku Force10-S6000 -x
+
+# 7. Preview a service
 bin/newtron switch1 service apply Ethernet0 transit --ip 10.1.0.0/31 --peer-as 65002
 ```
 
@@ -116,11 +124,16 @@ Derived configuration:
 Operation: interface.apply-service
 Device: switch1
 Changes to CONFIG_DB:
-  [ADD] NEWTRON_INTENT|interface|Ethernet0 → map[bgp_neighbor:10.1.0.1 bgp_peer_as:65002 ip_address:10.1.0.0/31 operation:apply-service peer_group:TRANSIT service_name:TRANSIT service_type:routed state:actuated …]
-  [ADD] NEWTRON_INTENT|service|TRANSIT → map[operation:deploy-service service_name:TRANSIT state:actuated …]
+  [ADD] NEWTRON_INTENT|interface|Ethernet0|service → map[… bgp_neighbor:10.1.0.1 bgp_peer_as:65002 ip_address:10.1.0.0/31 operation:apply-service peer_group:TRANSIT service_name:TRANSIT service_type:routed state:actuated]
+  [ADD] NEWTRON_INTENT|interface|Ethernet0 → map[… operation:interface-init state:actuated]
+  [ADD] NEWTRON_INTENT|service|TRANSIT → map[… operation:deploy-service service_name:TRANSIT state:actuated]
   [ADD] BGP_PEER_GROUP|default|TRANSIT → map[admin_status:up]
   [ADD] BGP_PEER_GROUP_AF|default|TRANSIT|ipv4_unicast → map[admin_status:true]
-  [ADD] NEWTRON_INTENT|device → map[bgp_asn:65001 hostname:switch1 hwsku:Force10-S6000 operation:setup-device type:LeafRouter …]
+  [ADD] NEWTRON_INTENT|device → map[_children:service|TRANSIT … operation:setup-device state:actuated type:LeafRouter]
+  [ADD] NEWTRON_INTENT|device → map[_children:service|TRANSIT,interface|Ethernet0 … operation:setup-device state:actuated type:LeafRouter]
+  [ADD] NEWTRON_INTENT|interface|Ethernet0 → map[_children:interface|Ethernet0|service … operation:interface-init state:actuated]
+  [ADD] NEWTRON_INTENT|device → map[_children:service|TRANSIT,interface|Ethernet0,interface|Ethernet0|service … operation:setup-device state:actuated type:LeafRouter]
+  [ADD] NEWTRON_INTENT|service|TRANSIT → map[_children:interface|Ethernet0|service … operation:deploy-service service_name:TRANSIT state:actuated]
   [ADD] INTERFACE|Ethernet0
   [ADD] INTERFACE|Ethernet0|10.1.0.0/31
   [ADD] BGP_NEIGHBOR|default|10.1.0.1 → map[admin_status:up asn:65002 local_addr:10.1.0.0 peer_group_name:TRANSIT]
@@ -129,20 +142,50 @@ Changes to CONFIG_DB:
 DRY-RUN: No changes applied. Use -x to execute.
 ```
 
-These aren't templates rendered from Jinja. **newtron** computed them by running
-its operations against the device's profile — AS 65001, loopback 10.0.0.1,
-the transit service spec, and the /31 address you provided. The same code
-path runs online against a live device or offline for topology provisioning.
+Two kinds of line are in that list. The `INTERFACE` and `BGP_*` lines are
+the configuration SONiC acts on. The `NEWTRON_INTENT` lines are
+**newtron**'s own records of what it was asked to do, stored on the switch
+beside the configuration they explain. Each record names what it depends
+on, which is why the device's record appears more than once: it is
+rewritten each time something new is attached to it.
 
-Add `-x` to execute. **newtron** writes atomically, re-reads to verify each
-key landed:
+These aren't templates rendered from Jinja. **newtron** computed them by running
+its operations against the node's spec — AS 65001, loopback 10.0.0.1,
+the transit service spec, and the /31 address you provided. The same code
+path runs against a live device or offline, with no device at all.
+
+Add `-x` to execute. **newtron** writes the entries, then re-reads each
+one to verify it landed:
 
 ```
 $ bin/newtron switch1 service apply Ethernet0 transit --ip 10.1.0.0/31 --peer-as 65002 -x
 ...
 Changes applied successfully.
-Verifying... OK (9/9 entries verified)
+Verifying... OK (10/10 entries verified)
 ```
+
+Now ask whether the switch holds what **newtron** expects, take the service
+off again, and ask once more:
+
+```
+$ bin/newtron switch1 intent drift
+
+Drift Report for switch1: CLEAN
+No drift detected in newtron-owned tables.
+
+$ bin/newtron switch1 service remove Ethernet0 -x
+...
+Changes applied successfully.
+Verifying... OK (12/12 entries verified)
+
+$ bin/newtron switch1 intent drift
+
+Drift Report for switch1: CLEAN
+No drift detected in newtron-owned tables.
+```
+
+The removal took out everything the apply put in — the address, the BGP
+neighbor, the peer group, and the records — and nothing else.
 
 Tear down when done:
 
@@ -176,24 +219,31 @@ built project, a running SONiC lab, and an oriented AI assistant ready to work.
 ## Explore Without VMs
 
 You can explore **newtron**'s specs and dry-run output without deploying
-any SONiC devices. Build, start the server with a shipped network's
-specs, and browse:
+any SONiC devices. Build, start the server, and browse one of the shipped
+networks:
 
 ```bash
 make build
 bin/newt-server &  # auto-discovers every network under networks/
+export NEWTRON_NETWORK_ID=1node-vs
 
-bin/newtron service list                     # List defined services
-bin/newtron switch1 show                     # Show device profile
-bin/newtron switch1 --topology intent drift  # Compare topology intent vs device
+bin/newtron service list                               # List defined services
+bin/newtron service show transit                       # Show one service
+bin/newtron switch1 --topology vlan create 100         # Dry-run against the offline node
 ```
+
+`--topology` works on the node as `topology.json` describes it, with no
+switch behind it — the same operations, computing the same CONFIG_DB
+entries. If you go on to deploy the lab, run `bin/newtron switch1 intent
+reload` first to discard the offline work; the server will not operate
+on the live switch while it is pending.
 
 The same operations are available as HTTP endpoints:
 
 ```bash
-curl localhost:18080/newtron/v1/network/default/service                  # List services
-curl localhost:18080/newtron/v1/network/default/node/switch1/interface     # List interfaces
-curl localhost:18080/newtron/v1/network/default/topology/node              # List devices
+curl localhost:18080/newtron/v1/networks/1node-vs/services                   # List services
+curl localhost:18080/newtron/v1/networks/1node-vs/nodes/switch1/interfaces   # List interfaces
+curl localhost:18080/newtron/v1/networks/1node-vs/topology/nodes             # List devices
 ```
 
 ## How It Works
@@ -201,25 +251,28 @@ curl localhost:18080/newtron/v1/network/default/topology/node              # Lis
 Spec files describe what the network should look like. Services define
 what an interface does (transit peering, L2 bridging, IRB, EVPN overlay).
 VPN specs define overlay parameters. Route policies and filters control
-path selection. Device profiles identify each switch — AS number, loopback
+path selection. Node specs identify each switch — AS number, loopback
 IP, platform, EVPN peers. When you apply a service to an interface,
-**newtron** resolves the spec against the device's profile to produce
+**newtron** resolves the service against that node's spec to produce
 device-specific CONFIG_DB entries.
 
 ```
-specs/
+networks/<name>/
 ├── network.json        # Services, VPNs, filters, routing policy, QoS
-├── platforms.json      # Platform capabilities, VM defaults
-└── nodes/           # Per-device: loopback IP, ASN, zone, EVPN peers
+├── topology.json       # Devices, links, and the steps that build each switch
+├── zones/              # Per-zone overrides of network-wide definitions
+└── nodes/              # Per-device: loopback IP, ASN, zone, EVPN peers
     ├── spine1.json
     └── leaf1.json
+
+platforms/              # Platform definitions, shared by every network
 ```
 
 **What you can configure.** VLANs, VRFs, ACLs, QoS, LAGs, EVPN overlays,
 static routes, route policies, prefix lists. Each has one pattern — one
 opinion about how that unit of configuration should look in CONFIG_DB.
 Routing currently uses all-eBGP — hop-by-hop for the underlay,
-loopback-to-loopback for EVPN peers. ASN assignment is per-profile:
+loopback-to-loopback for EVPN peers. ASN assignment is per-node:
 every leaf can have a unique ASN, or switches in a spine tier can share one.
 
 **Every service binds to an interface.** The interface is where abstract
@@ -227,43 +280,58 @@ intent meets physical infrastructure — the unit of lifecycle (apply, remove,
 refresh), the unit of state (one service binding or none), and the unit of
 isolation (services on different interfaces don't affect each other).
 
-**Every forward operation has a reverse.** Apply and remove. Create and
-delete. Bind and unbind. Service bindings stored on the device record
-exactly what was applied, so removal always reconstructs the teardown —
-even if the spec has changed since. Without this, CONFIG_DB entries
-accumulate with no way to clean them up.
+**Every operation has an opposite.** Apply and remove. Create and
+delete. Bind and unbind. What was applied is recorded on the device, so
+a removal works from the device's own account of what is there. Something
+several services share — a VLAN, a VRF, a BGP peer group — is created
+with its first user and removed with its last. Without this, CONFIG_DB
+entries accumulate with no way to clean them up.
 
-**Every write records an intent.** From those records, **newtron** derives
-what CONFIG_DB *should* look like. `intent drift` compares that expected
-state against the actual device. `intent reconcile` closes the gap.
-External CONFIG_DB edits are detected as drift — not silently accepted.
+**Every write records an intent.** From those records and the specs,
+**newtron** derives what CONFIG_DB *should* look like. `intent drift`
+compares that expected state against the actual device. `intent
+reconcile` closes the gap. An edit made to CONFIG_DB behind **newtron**'s
+back is detected as drift, not silently accepted, and **newtron** refuses
+further writes to that device until it is reconciled.
 
-**Shared resources are named by their content.** ACL tables, route maps,
-and prefix sets get names derived from what they contain. If the spec
-hasn't changed, the name hasn't changed, and a refresh is a no-op. If the
-spec changes, the resource gets a new name — both versions coexist while
-interfaces migrate one by one.
+**The network converges to its specifications, but not by itself.**
+Changing a production network is a decision, and it belongs to the
+operator. A definition that is already deployed may be changed on purpose;
+either way, forcing the network to follow can disrupt the people using
+it. So while what is deployed does not match the specification,
+**newtron** resists further change on the affected devices, and the
+operator chooses: reconcile to the change, and possibly disrupt users,
+or restore the original definition, which leaves the running network as
+it is.
+
+**What is meant to change while deployed is named by its content.** A
+service's filter becomes an ACL whose name ends in a hash of its rules.
+Edit the filter and the result is a new ACL beside the old one, not an
+old one rewritten under live traffic, so interfaces can move across one
+at a time. The naming is in place today; leaving each deployed service on
+its old ACL until it is refreshed is not yet finished.
 
 ## Architecture
 
 **One object, three states.** Most automation systems maintain two
 representations of a device — one for intent, one for reality — and
 synchronize them by hope. **newtron** uses one: the Node, a software
-object that represents a device. Initialized from specs, it is the
-desired state. Connected to a live device, it is the desired state
-verified against reality. Rebuilt from intent records stored on the
-device itself, it recovers after a crash. Same type, same methods,
+object that represents a device. Built from the steps in `topology.json`
+with no device attached, it is the expected configuration, computed
+offline. Given a connection, it delivers that configuration to a switch
+that is being built or rebuilt. Initialized from the intent records
+stored on the device itself, it is what that device should hold, checked
+against what it does hold before every write. Same type, same methods,
 same code path.
 
 **Intent lives on the device.** Every operation records what it did
 on the device itself — not in an external store. After a crash, a
-reboot, or a lost connection, the device's own records are sufficient
-to reconstruct the expected state. Those intents can also be persisted
-back to the topology — newtron's offline representation of the desired
-network — so that a device that loses its configuration can be
-recovered from stored intents. The common example is RMA: replace a
-switch, replay its intents, and the new device converges to the same
-state as the old one.
+reboot, or a lost connection, the device's own records, read with the
+specs, are sufficient to reconstruct the expected state. Those intents
+can also be saved to `topology.json`, which holds the steps that build
+each switch — so a device that is lost altogether can be rebuilt from
+them. The common example is RMA: replace a switch, replay its stored
+intents, and the new device converges to the same state as the old one.
 
 **Redis-first.** All device interaction goes through SONiC's Redis
 databases. CONFIG_DB writes use a native Go Redis client over SSH-
@@ -307,8 +375,9 @@ Ethernet frames in userspace. Topologies can span multiple servers.
 **newtrun** executes YAML test scenarios end-to-end. The CLI is a thin
 client over the **newtrun engine** inside **newt-server**, which owns
 the run registry and calls the **newtron engine** for every device
-operation (both engines run in the same process; the inter-engine
-hop is in-process Go). Each scenario is a sequence of HTTP calls
+operation. Both engines run in the same process, and the newtrun engine
+still reaches the newtron engine through the HTTP API, the same way
+every other client does. Each scenario is a sequence of HTTP calls
 (provision a device, check BGP sessions, verify CONFIG_DB entries)
 and host commands (ping across VMs, run traffic generators) that
 exercise the primitives in concert.
@@ -317,24 +386,40 @@ A full 2node-vs-service run looks like this. Prereq: newt-server running (`bin/n
 
 ```
 $ bin/newtrun start 2node-vs-service --server http://localhost:18080
-newtrun: started suite 2node-vs-service at 2026-05-29T19:59:14-07:00
-newtrun: 6 scenarios
+newtrun: started suite 2node-vs-service at 2026-12-30T23:02:35-08:00
+newtrun: 7 scenarios
 
-  [1/6] boot-ssh
-          PASS (1m31s)
-  [2/6] provision
-          PASS (3m23s)
-  [3/6] verify-health
+  1  boot-ssh  (9 steps)
+  2  provision  (6 steps)
+  3  verify-health  (4 steps)
+  4  dataplane  (20 steps)
+  5  rollout-admin-status  (3 steps)
+  6  deprovision  (17 steps)
+  7  verify-clean  (48 steps)
+
+  [1/7] boot-ssh
+          PASS (1m41s)
+
+  [2/7] provision
+          PASS (3m21s)
+
+  [3/7] verify-health
           PASS (15s)
-  [4/6] dataplane
+
+  [4/7] dataplane
           PASS (54s)
-  [5/6] deprovision
-          PASS (4s)
-  [6/6] verify-clean
-          PASS (0s)
+
+  [5/7] rollout-admin-status
+          PASS (3s)
+
+  [6/7] deprovision
+          PASS (6s)
+
+  [7/7] verify-clean
+          PASS (<1s)
 
 ---
-newtrun: 6 scenarios — 6 passed, 0 failed, 0 errored, 0 skipped (6m07s)
+newtrun: 7 scenarios — 7 passed, 0 failed, 0 errored, 0 skipped (7m0s)
 ```
 
 See [`docs/newtrun/howto.md`](docs/newtrun/howto.md) §2 for the full Quick Start (commands to start each server, what `--server` flags mean, how to monitor a running suite).
@@ -371,16 +456,16 @@ by building.
 **Runtime data path.** Operator commands flow from CLI through HTTP into the device:
 
 ```
-┌──────────────────┐               ┌──────────────────┐
-│   newtron CLI    │               │   newtrun CLI    │
-└──────────────────┘               └──────────────────┘
-  │                                  │
-  │ HTTP                             │ HTTP
-  ∨                                  ∨
-┌──────────────────┐               ┌──────────────────┐
-│   newt-server    │  in-process   │   newt-server    │
-│ (newtron engine) │ <──────────── │ (newtrun engine) │
-└──────────────────┘               └──────────────────┘
+┌──────────────────┐         ┌──────────────────┐
+│   newtron CLI    │         │   newtrun CLI    │
+└──────────────────┘         └──────────────────┘
+  │                            │
+  │ HTTP                       │ HTTP
+  ∨                            ∨
+┌──────────────────┐         ┌──────────────────┐
+│   newt-server    │  HTTP   │   newt-server    │
+│ (newtron engine) │ <────── │ (newtrun engine) │
+└──────────────────┘         └──────────────────┘
   │
   │ SSH + Redis
   ∨
@@ -462,7 +547,7 @@ docs/
 | | HLD | LLD | HOWTO | API |
 |-|-----|-----|-------|-----|
 | **newtron** | [Architecture](docs/newtron/hld.md) | [Types & Methods](docs/newtron/lld.md) | [Usage](docs/newtron/howto.md) | [Endpoints](docs/newtron/api.md) |
-| **newtlab** | [Architecture](docs/newtlab/hld.md) | [Types & Methods](docs/newtlab/lld.md) | [Usage](docs/newtlab/howto.md) | — |
+| **newtlab** | [Architecture](docs/newtlab/hld.md) | [Types & Methods](docs/newtlab/lld.md) | [Usage](docs/newtlab/howto.md) | [Endpoints](docs/newtlab/api.md) |
 | **newtrun** | [Architecture](docs/newtrun/hld.md) | [Types & Methods](docs/newtrun/lld.md) | [Usage](docs/newtrun/howto.md) | [Endpoints](docs/newtrun/api.md) |
 
 Additional references: [Device Layer LLD](docs/newtron/device-lld.md) (SSH tunnels, Redis clients, CONFIG_DB types) · [RCA Index](docs/rca/) (SONiC platform analyses — frrcfgd, orchagent, SAI)

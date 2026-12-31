@@ -11,6 +11,10 @@ SONIC_VS_URL="https://sonic-build.azurewebsites.net/api/sonic/artifacts?branchNa
 IMAGE_DIR="$HOME/.newtlab/images"
 IMAGE_PATH="$IMAGE_DIR/sonic-vs.qcow2"
 NETWORK_DIR="networks/1node-vs"  # for displaying spec content; newt-server auto-discovers
+
+# The newtron CLI works on one network at a time. Without this it uses the
+# network named "default", which has no switch1, and every command below fails.
+export NEWTRON_NETWORK_ID=1node-vs
 SERVER_PID=""        # newt-server PID (single process running all three engines)
 TOTAL_STEPS=12
 
@@ -351,6 +355,11 @@ echo -e "  during deploy. On a production device without ${BLUE_BOLD}newtlab${RE
 echo -e "  required first step before any ${BLUE_BOLD}newtron${RESET} operations."
 echo ""
 
+echo -e "  The lab is registered as the network ${BOLD}1node-vs${RESET}. This walkthrough has set"
+echo -e "  ${BOLD}NEWTRON_NETWORK_ID=1node-vs${RESET} so the CLI works on it; in your own shell,"
+echo -e "  export it the same way or pass ${BOLD}-N 1node-vs${RESET}."
+echo ""
+
 run_cmd bin/newtron switch1 init
 
 echo ""
@@ -441,7 +450,7 @@ echo "  entries are shown: the interface IP, the BGP peer, and the intent record
 echo ""
 echo "  These are the same entries you'd create manually with 'config interface'"
 echo "  and 'vtysh' commands -- but computed from the spec, validated against"
-echo "  SONiC's YANG schema, and applied atomically."
+echo "  SONiC's YANG schema, and verified after they are written."
 
 pause
 
@@ -451,7 +460,7 @@ header 9 "Apply -- write to the switch"
 
 echo -e "  Add ${BOLD}-x${RESET} to execute. ${BLUE_BOLD}newtron${RESET} will:"
 echo -e "    ${WHITE}1.${RESET} Validate all entries against SONiC YANG constraints"
-echo -e "    ${WHITE}2.${RESET} Write to CONFIG_DB via Redis pipeline (atomic batch)"
+echo -e "    ${WHITE}2.${RESET} Write the entries to CONFIG_DB over Redis, in dependency order"
 echo -e "    ${WHITE}3.${RESET} Re-read every entry to verify it was written correctly"
 echo -e "    ${WHITE}4.${RESET} Save the running config to disk (config save)"
 echo ""
@@ -615,7 +624,7 @@ gbox "   What you just did:"
 gbox ""
 gbox "    1. Booted a real SONiC switch (Redis, FRR, orchagent)"
 gbox "    2. Defined a transit peering service as a spec"
-gbox "    3. Applied it -- validated, wrote atomically, verified"
+gbox "    3. Applied it -- validated, written, verified"
 gbox "    4. Saw SONiC daemons react in real time"
 gbox "    5. Removed the service -- zero orphans"
 gbox "    6. Ran automated tests verifying the full lifecycle"
