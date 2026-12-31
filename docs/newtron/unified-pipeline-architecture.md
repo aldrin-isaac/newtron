@@ -198,8 +198,8 @@ intents (steps) each device should have. It is network-level intent.
 
 `topology.json` is the file form of the Abstract Topology. It is a t0
 mechanism: "it is only for bringing a switch to its intended, fully
-recomputed state, in a build or a rebuild" (`docs/strategic-points.md`,
-point 7). It is not where deployed intent is kept. Deployed intent is
+recomputed state, in a build or a rebuild" (`docs/newtron-foundation-patterns.md`,
+pattern 7). It is not where deployed intent is kept. Deployed intent is
 stored on the switch, in its records, where it is authoritative.
 
 The Abstract Topology contains Abstract Nodes. Each device entry in
@@ -254,13 +254,13 @@ differs: skipped in topology mode (rendering is the point), executed
 in actuated mode.
 
 A build and a day-2 change use the same operations
-(`docs/strategic-points.md`, point 6). A build starts from the steps in
+(`docs/newtron-foundation-patterns.md`, pattern 6). A build starts from the steps in
 `topology.json`, or from an empty abstract node. A day-2 change starts
 from the device's own records. Same API, same commands, different mode.
 
 The pipeline does not prescribe a workflow. When a change is saved to
 `topology.json` is decided by the system that operates over newtron
-(`docs/strategic-points.md`, point 2). Nothing in the pipeline saves by
+(`docs/newtron-foundation-patterns.md`, pattern 2). Nothing in the pipeline saves by
 itself (§6, "Save").
 
 **A replaced switch** is a rebuild: a full reconcile in topology mode
@@ -591,7 +591,7 @@ appropriate when drift is small and a service disruption from config reload
 is unacceptable. Full reconcile remains the authoritative path for initial
 provisioning, a replaced switch, and resolving deep inconsistencies. No
 promise is made that a reconcile, in either mode, is non-disruptive
-(`docs/strategic-points.md`, point 7).
+(`docs/newtron-foundation-patterns.md`, pattern 7).
 
 ### Save
 
@@ -600,7 +600,7 @@ Write the node's current intent DB to the Abstract Topology.
 Save runs only when a caller asks for it. newtron writes `topology.json`
 "only when a workflow system asks", and "deciding when a change is saved to
 `topology.json`" belongs to the system operating over newtron
-(`docs/strategic-points.md`, point 2). There are two ways to ask:
+(`docs/newtron-foundation-patterns.md`, pattern 2). There are two ways to ask:
 
 - `intent save` — the save handler.
 - `?persist=topology` on a write request — after the operation's function
@@ -616,7 +616,7 @@ the intent steps, then `SaveDeviceIntents()` writes them to
 
 `topology.json` is not a second store of deployed intent. The records on
 the switch support changing a switch while it runs; `topology.json` is used
-for a build or a rebuild (`docs/strategic-points.md`, point 7). What a
+for a build or a rebuild (`docs/newtron-foundation-patterns.md`, pattern 7). What a
 rebuild delivers is what was last saved.
 
 **A replaced switch**: When a device is replaced — possibly with a different
@@ -750,7 +750,7 @@ match the projection. The new intent would be correct in theory but applied
 to a device that has already diverged.
 
 Drift has two forms, and the way back depends on the form
-(`docs/strategic-points.md`, point 2; `DESIGN_PRINCIPLES.md` §21):
+(`docs/newtron-foundation-patterns.md`, pattern 2; `DESIGN_PRINCIPLES.md` §21):
 
 - **The switch no longer holds what its own records say it should hold.**
   It is reconciled: `Reconcile()` first (brings the device to the
@@ -1155,7 +1155,7 @@ NodeActor.execute(ctx, fn)
 This document traces how the code carries out rules that
 `DESIGN_PRINCIPLES.md` states, and it states the pipeline's own rules: what
 happens, in what order, and through which entry point. It does not
-supersede any principle. `docs/strategic-points.md` stands above both.
+supersede any principle. `docs/newtron-foundation-patterns.md` stands above both.
 Where this document and a principle seem to differ, that is a difference
 to report (`docs/ai-instructions.md` §20), and neither document settles
 it.
@@ -1167,7 +1167,7 @@ it.
 | §4 intent records on the ChangeSet; what a record must hold | §19 Unified Intent Model; §20; §22 What a Record Holds |
 | §5 render and schema validation | §13 Prevent Bad Writes; §43 In-Place Update Is Delivered In Place |
 | §6 drift and reconcile | §21 Expected State Is Derived; §10 Delivery Over Generation |
-| §6 Save, `topology.json` | `docs/strategic-points.md`, points 2 and 7 |
+| §6 Save, `topology.json` | `docs/newtron-foundation-patterns.md`, patterns 2 and 7 |
 | §7 device I/O | §4 SONiC Is a Database; §14 Verify Your Writes |
 | §8 lock, drift guard, crash recovery | §5; §19; §31 Node as Device Isolation Boundary |
 | §8 RebuildProjection | §7 "The view is derived, never kept"; §20 |

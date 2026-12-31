@@ -7,7 +7,7 @@ Principles for writing and editing newtron project documentation, captured from 
 | Tag | Applies to |
 |-----|-----------|
 | ALL | Every prose document in the project, of any type, whether or not another row names it |
-| DESIGN | The three principles documents: `strategic-points.md`, `DESIGN_PRINCIPLES.md`, `DESIGN_PRINCIPLES_NEWTRON.md` (§47 says how the three differ) |
+| DESIGN | The three principles documents: `newtron-foundation-patterns.md`, `DESIGN_PRINCIPLES.md`, `DESIGN_PRINCIPLES_NEWTRON.md` (§47 says how the three differ) |
 | HLD | High-Level Designs |
 | LLD | Low-Level Design, Device LLD |
 | HLD+LLD | HLDs and LLDs |
@@ -18,7 +18,7 @@ Principles for writing and editing newtron project documentation, captured from 
 | API+LLD | API references and LLDs |
 | GUIDE | Onboarding/kickstart guides (using-claude-with-newtron.md) |
 
-**One exception to the tags: `strategic-points.md`.** It is the owner's own statement and is changed only on the owner's word (§47). No guideline here is a reason to edit it. An editor who finds that it breaks a guideline, or that a statement in it is no longer true, reports that to the owner and leaves the file as it is.
+**One exception to the tags: `newtron-foundation-patterns.md`.** It is the owner's own statement and is changed only on the owner's word (§47). No guideline here is a reason to edit it. An editor who finds that it breaks a guideline, or that a statement in it is no longer true, reports that to the owner and leaves the file as it is.
 
 **The pipeline architecture document** (`docs/newtron/unified-pipeline-architecture.md`) is not an HLD. It holds rules that agents act on, and it traces them at function level. Its traces are how it states its rules: what happens, in what order, and through which entry point are all rules, whether they appear in prose or as a line of a trace. The test for a trace line that no longer matches the code is whether any of those three has changed. If none has — a function was renamed, a signature changed, a helper was extracted or inlined — the line is a stale description and is corrected like any other. If one has, it is a difference between a rule and the code, and the trace is never rewritten to match the code. The ALL guidelines apply to it, and so do two parts of the DESIGN guidelines: §11's way of recording a rule the code does not meet, and §47's "exactness outranks force".
 
@@ -43,7 +43,7 @@ The tier describes a document's register. It is not a rule: no guideline is swit
 | API | Standard | Route, method, params, response, example. |
 | CLAUDE.md | Standard | A derivative (§43): brief, exact, and cited. |
 
-`strategic-points.md` has no tier: it is not edited under these guidelines (above).
+`newtron-foundation-patterns.md` has no tier: it is not edited under these guidelines (above).
 
 ## 1. Examples Must Be Type-Valid — ALL
 
@@ -178,7 +178,7 @@ The principles documents are where this is easiest to get wrong, because a princ
 - **Where one of these statements exists and another does not,** the difference is already recorded. An agent whose task covers a document that lacks its statement first checks in the code that the difference is still there, then adds the statement; nothing is reported. If the difference is gone, the statement that remains is the stale one, and it is handled as a "State today" note that is no longer true (below). Any other agent leaves it, including an agent whose task covers only a document that already has it.
 - **In the reference, what decides is the kind of difference, not the kind of sentence.** When a sentence, a list item or a table cell no longer matches the code, ask what moved in the code.
   - *Only what things are called in the code* — a function, a constant or a file was renamed or moved, and the system does what it did. Correct the text. This also covers a table of names that is missing an entry. A key the system writes to a device is not a name in this sense: a changed key is a change in what the system does.
-  - *What the system does* — what happens, what is refused, in what order, to which rows, under which keys, with what values. Do not rewrite the text to match the code, even where the same sentence also carries a code name. Treat it as a rule the code does not meet. Check whether `DESIGN_PRINCIPLES.md` or `strategic-points.md` states the same rule: start with the principle the section's first line names, and with any other sections it names, then search `DESIGN_PRINCIPLES.md` for the rule itself. If one does, this is an ordinary difference between that rule and the code. If none does, the reference section is the rule's only home, and the statement is written once, under **State today** in that section.
+  - *What the system does* — what happens, what is refused, in what order, to which rows, under which keys, with what values. Do not rewrite the text to match the code, even where the same sentence also carries a code name. Treat it as a rule the code does not meet. Check whether `DESIGN_PRINCIPLES.md` or `newtron-foundation-patterns.md` states the same rule: start with the principle the section's first line names, and with any other sections it names, then search `DESIGN_PRINCIPLES.md` for the rule itself. If one does, this is an ordinary difference between that rule and the code. If none does, the reference section is the rule's only home, and the statement is written once, under **State today** in that section.
   - *A "State today" note that is no longer true.* Read the code first. If the gap the note records has closed, remove the note. If the code now does something the note does not say — the gap has widened, or moved — that is a new difference nothing records: write it down and report it, as below. A note is never just reworded to match the code without that check.
   - *A step for working in the code* ("when adding an operation: …"). A name in it that changed is corrected. A step that the code's own operations do not follow is not weakened to fit them: the editor cannot tell whether the step or the code is right. Leave it and report.
   - *If you cannot tell which it is,* it is the second.
@@ -192,7 +192,7 @@ An agent whose task is to edit one of the documents where such a difference is w
 2. Writes the statement that belongs in each document its task covers, and no other. An agent editing only the reference writes the "State today" entry and leaves `DESIGN_PRINCIPLES.md` alone; the second bullet above covers the missing half. The statements say what the code does; they do not change the rule.
 3. Reports the difference to the owner ([`ai-instructions.md` §28](ai-instructions.md)), who decides whether the code or the rule moves.
 
-An agent on any other task reports the difference and writes nothing ([`ai-instructions.md` §20](ai-instructions.md)). The rule itself is never reworded to fit the code. `strategic-points.md` is not touched (above).
+An agent on any other task reports the difference and writes nothing ([`ai-instructions.md` §20](ai-instructions.md)). The rule itself is never reworded to fit the code. `newtron-foundation-patterns.md` is not touched (above).
 
 ## 12. The Difference Between Good and Great Is Connective Tissue — ALL
 
@@ -799,7 +799,7 @@ A derivative is a document whose job is to summarize or point into other
 documents. There are two kinds: CLAUDE.md and the guides. This guideline binds
 those and no others. A document that states its own subject and cites another
 for support is not a derivative: `DESIGN_PRINCIPLES.md` is not a derivative of
-`strategic-points.md`, and the reference is not a derivative of
+`newtron-foundation-patterns.md`, and the reference is not a derivative of
 `DESIGN_PRINCIPLES.md` (§47 divides those three). HOWTOs and READMEs are not
 derivatives either; §4 says how far they may restate. Derivatives must cite
 their source, not reproduce it.
@@ -883,7 +883,7 @@ invent hypothetical failure modes to fill out a list.
 
 `DESIGN_PRINCIPLES.md` and `DESIGN_PRINCIPLES_NEWTRON.md` are a pair with a fixed
 division (§47): the first states each principle, the second names the code that
-carries it out and records where the code falls short. `strategic-points.md`
+carries it out and records where the code falls short. `newtron-foundation-patterns.md`
 stands above both, CLAUDE.md summarizes both, and the pipeline architecture
 document states some of the same rules. A change to any of them is
 not complete until the others have been checked:
@@ -904,14 +904,14 @@ not complete until the others have been checked:
   change closes a recorded gap, remove every statement of it: the "State today"
   entry in the reference, every statement of it in `DESIGN_PRINCIPLES.md` (a gap
   may be stated in more than one section; search for it), any statement of it
-  in the pipeline architecture document, and any note of it in CLAUDE.md. If `strategic-points.md` also records the gap,
+  in the pipeline architecture document, and any note of it in CLAUDE.md. If `newtron-foundation-patterns.md` also records the gap,
   tell the owner; do not edit that file.
 - **A label changes** → the reference's summary table gives every section that
   maps to the principle the same label. A different label there is a defect, not
   a judgement call.
-- **A strategic point is added, removed, renumbered or retitled** (by the owner)
-  → every line in `DESIGN_PRINCIPLES.md` that names a strategic point or that
-  document's other headings (search for "strategic point"), and CLAUDE.md.
+- **A foundation pattern is added, removed, renumbered or retitled** (by the owner)
+  → every line in `DESIGN_PRINCIPLES.md` that names a foundation pattern or that
+  document's other headings (search for "foundation pattern"), and CLAUDE.md.
 - **A principle is added.** In both documents the new section takes the next
   number at the end, and existing numbers never change. Code comments and other
   documents cite the numbers of both, often as `DESIGN_PRINCIPLES §N` without
@@ -950,7 +950,7 @@ what a sentence says and cannot ask what it meant. Each has one job:
 
 | Document | Holds | Kind ([`ai-instructions.md` §20](ai-instructions.md)) |
 |---|---|---|
-| `strategic-points.md` | What newtron is for, as the owner states it | Rules |
+| `newtron-foundation-patterns.md` | What newtron is for, as the owner states it | Rules |
 | `DESIGN_PRINCIPLES.md` | Each principle: the rule, its reasons, its limits, and one plain sentence wherever the rule is not yet met | Rules |
 | `DESIGN_PRINCIPLES_NEWTRON.md` | For each principle: the packages, functions, tables and tests that carry it out, and under **State today** the code that does not yet do it. It may also give a developer the steps for carrying a principle out in this code ("when adding an operation: …"); the principle's reasons and limits are not repeated | Mixed. What it calls things is a description, corrected when stale. What it says the system does is treated as a rule. §11 gives the test |
 
@@ -959,13 +959,13 @@ reference, never a licence to create the thing.
 
 **Rules:**
 
-- **`strategic-points.md` is changed only on the owner's word** — all of it,
+- **`newtron-foundation-patterns.md` is changed only on the owner's word** — all of it,
   including the passages its closing section records as not the owner's. An
   addition goes in as the owner stated it, edited for grammar at most, and the
   closing section is updated to say what in the addition is not the owner's.
 - **A sentence that carries the owner's statement uses the owner's terms.** A
   sentence written to carry a statement
-  from `strategic-points.md` into a principle quotes it or uses its terms; it
+  from `newtron-foundation-patterns.md` into a principle quotes it or uses its terms; it
   does not replace them with a neater phrase of the editor's. Words already in
   `DESIGN_PRINCIPLES.md` that differ from the owner's are replaced only when
   that is the task (§42).
@@ -983,9 +983,9 @@ reference, never a licence to create the thing.
   and the exact version differ, write the exact one (§2).
 - **Every section of `DESIGN_PRINCIPLES.md` opens with its framing lines.** Every
   section has a first line in italics that places it against
-  `strategic-points.md`: it names the strategic point or points the principle
-  serves, or the cross-point rule it serves, or says that the principle is not a
-  strategic point. A section labelled as a practice has a second line, which names the
+  `newtron-foundation-patterns.md`: it names the foundation pattern or patterns the principle
+  serves, or the cross-pattern rule it serves, or says that the principle is not a
+  foundation pattern. A section labelled as a practice has a second line, which names the
   established practice it applies and, after **Narrower here**, where newtron
   applies less than the general practice does — so that an agent does not import
   the rest of the practice.

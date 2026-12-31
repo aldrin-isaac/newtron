@@ -4,8 +4,8 @@
 that develop and extend the system. They say what the implementation must
 satisfy, so that work on the code does not go off the rails by doing something
 the principles do not permit. What the system is for is stated in
-[`strategic-points.md`](strategic-points.md); each principle below names the
-strategic point or rule it serves, or says that it serves none.
+[`newtron-foundation-patterns.md`](newtron-foundation-patterns.md); each principle below names the
+foundation pattern or rule it serves, or says that it serves none.
 
 Networks have been automated for decades, and the automation keeps
 failing in the same way. Not catastrophically — erosively. Template
@@ -125,7 +125,7 @@ opens by naming that practice. The name is there to say the idea is not original
 where its reasoning can be found. It does not widen the section. The system's goals are
 often narrower than the practice, and each line says how, after the words "Narrower
 here". Where the named practice would have you build more than the section and its
-strategic point ask for, do not build it.
+foundation pattern ask for, do not build it.
 
 This document is in two parts. **Part 1 — The Architecture** presents
 the principles that define the system: the Node, the domain
@@ -168,12 +168,12 @@ living with the consequences of getting it wrong first.
 Three principles describe the mechanism at the centre of the system: one
 code path that computes what a device should look like. They are not the
 source of everything else. What the system is for is stated in the
-strategic points, and each principle in this document says which of
+foundation patterns, and each principle in this document says which of
 them it serves, where it serves one.
 
 ## 1. The Node — Intent and Reality in One Object
 
-*Serves strategic point 6 (build and change are two sides of one coin) and strategic point 7 (the network does not follow a specification change by itself).*
+*Serves foundation pattern 6 (build and change are two sides of one coin) and foundation pattern 7 (the network does not follow a specification change by itself).*
 
 Erosion begins wherever a tool keeps notes about a device — a stored
 model, maintained by its own code path, that must stay synchronized
@@ -296,7 +296,7 @@ operations are the same code.
 
 ## 2. Three Properties of One Code Path
 
-*Serves strategic point 6 (build and change are two sides of one coin).*
+*Serves foundation pattern 6 (build and change are two sides of one coin).*
 
 The one-code-path design produces three structural properties that
 would otherwise need to be built and maintained as independent features
@@ -348,7 +348,7 @@ and cannot lose one without losing the architecture.
 
 ## 3. The Enforcement Contract
 
-*Serves strategic point 3 (the promise).*
+*Serves foundation pattern 3 (the promise).*
 
 *Established practice, applied: handling cross-cutting concerns once, in a pipeline* — a concern every operation shares is implemented in one place that every operation passes through. That is the broader practice; the section is its application to validation, ordered application and verification. **Narrower here:** only validation, ordered application and verification are supplied once; a primitive's opposite, its schema entry and the order of its own entries are still written with the primitive.
 
@@ -412,7 +412,7 @@ scope boundaries that keep each component's failure domain contained.
 
 ## 4. SONiC Is a Database — Treat It as One
 
-*Serves strategic point 10 (database only).*
+*Serves foundation pattern 10 (database only).*
 
 Every layer of indirection between a tool and the system it manages is
 a layer where information is lost. Device CLI output is a rendered view — it
@@ -459,7 +459,7 @@ doesn't yet). There is no third category.
 
 ## 5. Specs Are Intent; The Intent DB Is Authority
 
-*Serves strategic point 1 (what newtron is) and strategic point 7 (the network does not follow a specification change by itself).*
+*Serves foundation pattern 1 (what newtron is) and foundation pattern 7 (the network does not follow a specification change by itself).*
 
 Terraform owns its state file. Kubernetes owns its etcd. They can be
 reconcilers because they are the sole writer — if state drifts, it
@@ -675,7 +675,7 @@ at initialization, and leave untouched only what it does not own.
 
 ## 6. The Interface Is the Point of Service
 
-*Serves strategic point 4 (nodes and interfaces).*
+*Serves foundation pattern 4 (nodes and interfaces).*
 
 Every service delivery system must choose what it binds to. The choice
 is consequential: whatever entity you choose becomes your unit of
@@ -811,7 +811,7 @@ at different rates, for different reasons.
 
 ## 7. Definition Is Network-Scoped; Execution Is Device-Scoped
 
-*Serves strategic point 7 (the network does not follow a specification change by itself) and strategic point 3 (the promise).*
+*Serves foundation pattern 7 (the network does not follow a specification change by itself) and foundation pattern 3 (the promise).*
 
 The "transit" service defines what eBGP peering looks like — peer
 group, route policy, filter references. It says nothing about which
@@ -928,7 +928,7 @@ override always rests on a base-layer definition.**
 
 ## 8. Scope Boundaries — What the System Owns
 
-*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 A tool that deploys infrastructure *and* configures devices *and*
 orchestrates multi-device workflows has three jobs — and a refactor to
@@ -1007,7 +1007,7 @@ primitive, and a delivery pipeline that makes every pattern stick.
 
 ## 9. The Opinion Is in the Pattern
 
-*Serves strategic point 1 (what newtron is) and strategic point 3 (the promise).*
+*Serves foundation pattern 1 (what newtron is) and foundation pattern 3 (the promise).*
 
 The Node enforces opinions — but not at the level most opinionated
 tools choose. It does not prescribe a topology. It prescribes the
@@ -1051,7 +1051,7 @@ same hand. Coherence is not imposed from above; it emerges from below.
 
 ## 10. Delivery Over Generation
 
-*Serves strategic point 3 (the promise) and strategic point 7 (the network does not follow a specification change by itself).*
+*Serves foundation pattern 3 (the promise) and foundation pattern 7 (the network does not follow a specification change by itself).*
 
 Because the Node unifies intent and reality in a single code path —
 specs flow in through the spec source, device state flows in through
@@ -1133,7 +1133,7 @@ respects SONiC's invisible dependency graph.
 
 ## 11. The ChangeSet Is the Universal Contract
 
-*Serves strategic point 3 (the promise) and strategic point 8 (the same pattern for the same class of problem).*
+*Serves foundation pattern 3 (the promise) and foundation pattern 8 (the same pattern for the same class of problem).*
 
 Most systems preview changes with one mechanism, execute them with
 another, and verify them with a third. The three mechanisms are built
@@ -1194,9 +1194,9 @@ diff, never a `DEL`+`ADD` of the same key (§43).
 
 ## 12. Dry-Run by Default at the External Interfaces
 
-*Not a strategic point: this is the dry-run safeguard that the strategic points list under "Not strategic points".*
+*Not a foundation pattern: this is the dry-run safeguard that the foundation patterns list under "Not foundation patterns".*
 
-*Established practice: the dry run* — preview a change, then apply it. Nothing here is original; what the section adds is where the default is placed (the external interfaces) and why the preview is exact. **Narrower here:** the default applies at the external interfaces only — the CLI and the HTTP API. It is not a strategic point, and it is not a staging or approval workflow.
+*Established practice: the dry run* — preview a change, then apply it. Nothing here is original; what the section adds is where the default is placed (the external interfaces) and why the preview is exact. **Narrower here:** the default applies at the external interfaces only — the CLI and the HTTP API. It is not a foundation pattern, and it is not a staging or approval workflow.
 
 Seen from its external-facing interfaces — to a user through the CLI, to
 other programs through the API — the system does a dry run by default. A
@@ -1231,7 +1231,7 @@ provisioning possible.**
 
 ## 13. Prevent Bad Writes, Don't Just Detect Them
 
-*Serves strategic point 3 (the promise).*
+*Serves foundation pattern 3 (the promise).*
 
 *Established practice: fail-closed validation* — anything not known to be valid is refused before it is written. The section applies it at two points: preconditions on the operation, and the schema on every entry. **Narrower here:** the refusal is before the write and about what the system itself writes. It makes no judgement on what the device's programs then do with a valid write (§14).
 
@@ -1349,7 +1349,7 @@ gracefully skip missing resources.
 
 ## 14. Verify Your Writes; Observe Everything Else
 
-*Serves strategic point 3 (the promise) and strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 3 (the promise) and foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 A tool that writes CONFIG_DB entries and a tool that checks whether
 routes propagated across a fabric are doing fundamentally different
@@ -1423,7 +1423,7 @@ assumptions that break when the calling context changes.
 
 ## 15. Every Operation Has an Opposite — What You Create, You Can Remove
 
-*Serves strategic point 9 (all change moves forward) and the rule "a shared object lives as long as it has users".*
+*Serves foundation pattern 9 (all change moves forward) and the rule "a shared object lives as long as it has users".*
 
 *Established practice: compensating actions, as in the saga pattern* — work is undone by running a defined opposite of each step, not by restoring a saved copy. The section applies it per operation and leaves the sequencing of opposites to the orchestrator. **Narrower here:** the system supplies the opposite of each operation and nothing more. It has no saga, no coordinator, no log of steps and no automatic rollback; choosing and sequencing opposites belongs to the orchestrator above it, and the baseline has no opposite at all.
 
@@ -1736,7 +1736,7 @@ its round trip is a one-way door, and one-way doors are where state goes to rot.
 
 ## 16. Verb Vocabulary — The Name Is the Lifecycle Contract
 
-*Serves strategic point 9 (all change moves forward).*
+*Serves foundation pattern 9 (all change moves forward).*
 
 The leading verb of an operation name is not a style choice — it is a
 contract about the operation's lifecycle behavior. An operator who knows
@@ -1772,7 +1772,7 @@ vocabulary that encodes the symmetry into the name itself.
 
 ## 17. Operation Granularity — Coherent, Not Minimal
 
-*Serves strategic point 4 (nodes and interfaces) and strategic point 9 (all change moves forward).*
+*Serves foundation pattern 4 (nodes and interfaces) and foundation pattern 9 (all change moves forward).*
 
 An operation is the smallest unit that leaves the device in a
 consistent, independently useful state. This determines what is a resource in its own right; every operation, on a resource or on a member of one, gets one ChangeSet, one API call, and one reverse operation (the baseline and refresh excepted, §15).
@@ -1883,7 +1883,7 @@ is the component.
 
 ## 18. Write Ordering and Daemon Settling
 
-*Serves strategic point 10 (database only).*
+*Serves foundation pattern 10 (database only).*
 
 *Established practice: ordering a dependency graph, and waiting on a condition rather than a timer* — entries are written parents first, and a wait is on a fact that can be checked. The section applies both to CONFIG_DB and the daemons that read it. **Narrower here:** there is no dependency solver. The order is written by hand in each primitive, and which orderings matter is learned case by case on real devices (§37).
 
@@ -2024,7 +2024,7 @@ Node records and why.
 
 ## 19. Unified Intent Model
 
-*Serves strategic point 7 (the network does not follow a specification change by itself) and strategic point 8 (the same pattern for the same class of problem).*
+*Serves foundation pattern 7 (the network does not follow a specification change by itself) and foundation pattern 8 (the same pattern for the same class of problem).*
 
 CONFIG_DB entries are ephemeral explanations of what the device should
 do right now. They say nothing about who created them, why, or what
@@ -2103,7 +2103,7 @@ bounded by infrastructure rather than time.
 
 ## 20. On-Device Intent, with the Specs, Reconstructs Expected State
 
-*Serves strategic point 7 (the network does not follow a specification change by itself).*
+*Serves foundation pattern 7 (the network does not follow a specification change by itself).*
 
 The device carries enough intent to reconstruct its expected CONFIG_DB
 state. The intent table records which operations are applied to which
@@ -2201,7 +2201,7 @@ mistake, putting it back is the other way out (§21).
 
 ## 21. Expected State Is Derived — No Journal on the Device
 
-*Serves strategic point 7 (the network does not follow a specification change by itself) and strategic point 8 (the same pattern for the same class of problem).*
+*Serves foundation pattern 7 (the network does not follow a specification change by itself) and foundation pattern 8 (the same pattern for the same class of problem).*
 
 §11 through §18 govern the lifecycle of a single operation: build a
 ChangeSet, preview it, validate it, apply it, verify it, reverse it.
@@ -2292,7 +2292,7 @@ not one that writes fewer entries.
 
 ## 22. What a Record Holds — Its Own Values, and References Upward
 
-*Serves strategic point 7 (the network does not follow a specification change by itself).*
+*Serves foundation pattern 7 (the network does not follow a specification change by itself).*
 
 *Established practice: the single source of truth* — a value is held once, where it is authoritative, and referred to from elsewhere. The cleanup copy is a deliberate denormalization, and the section says why it is made. **Narrower here:** what is authoritative depends on the level — what is deployed on a node is held on the device, definitions are held in the specs — and the cleanup copy is the one deliberate exception, kept as a safeguard and never as the authority.
 
@@ -2385,7 +2385,7 @@ a service was deployed with (§25).
 
 ## 23. Bounded Device Footprint
 
-*Serves strategic point 7 (the network does not follow a specification change by itself).*
+*Serves foundation pattern 7 (the network does not follow a specification change by itself).*
 
 *Established practice, applied: keeping current state, not a log, with bounded storage* — a store holds what is true now and its size follows what exists, not how much has happened. That is the broader practice; the section is its application to what the system keeps on a device. **Narrower here:** nothing about past operations is kept on the device at all — no history table, no journal, no undo log.
 
@@ -2434,7 +2434,7 @@ how shared objects coexist with independent lifecycles.
 
 ## 24. Policy vs Infrastructure — Shared Objects Have Independent Lifecycles
 
-*Serves the rule "a shared object lives as long as it has users" and strategic point 8 (the same pattern for the same class of problem).*
+*Serves the rule "a shared object lives as long as it has users" and foundation pattern 8 (the same pattern for the same class of problem).*
 
 *Established practice: reference counting* — a shared object lives while anything refers to it and goes with its last user. The section applies it to the objects a service creates, counting users from the intent records. **Narrower here:** no count is stored anywhere. The users of a shared object are worked out from the intent records each time the question is asked.
 
@@ -2508,7 +2508,7 @@ of every create and every delete.
 
 ## 25. Content-Hashed Naming — Version Shared Objects by What They Write
 
-*Serves strategic point 8 (the same pattern for the same class of problem).*
+*Serves foundation pattern 8 (the same pattern for the same class of problem).*
 
 *Established practice: content addressing, with make-before-break for the switch-over* — an object is named by what it contains, so a change of content is a new object, built before the old one is released. The section applies it to a service's filter. **Narrower here:** it is used for a service's filter and only there. It is not a general store, not a way to remove duplicates, and not to be extended to another kind of object without a decision — QoS policies are left out, and route policies are still being worked out.
 
@@ -2632,7 +2632,7 @@ derivable and teardown enumerates the space instead of remembering it.
 
 ## 26. BGP Peer Groups — The Protocol's Native Sharing Mechanism
 
-*Serves strategic point 3 (the promise) and the rule "a shared object lives as long as it has users".*
+*Serves foundation pattern 3 (the promise) and the rule "a shared object lives as long as it has users".*
 
 *Established practice: the BGP peer group* — the protocol's own mechanism for sharing settings among neighbours. Nothing here is original; the section says where the system uses it and where it does not. **Narrower here:** only a service's neighbours use a peer group. Underlay peers do not.
 
@@ -2681,7 +2681,7 @@ documented above it.
 
 ## 27. Single Owner Per Data Object
 
-*Serves strategic point 5 (one implementation per primitive) and strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 5 (one implementation per primitive) and foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 *Established practice: the single-writer principle* — every piece of data has exactly one writer. The section applies it to CONFIG_DB tables, spec files and each engine's runtime state. **Narrower here:** this is about which code, and which engine, may write a thing. It is not a lock and does not arbitrate between two writers at run time.
 
@@ -2738,7 +2738,7 @@ beside them.
 
 ## 28. File-Level Feature Cohesion
 
-*Serves strategic point 5 (one implementation per primitive).*
+*Serves foundation pattern 5 (one implementation per primitive).*
 
 *Established practice: package by feature* — code is grouped by what it does for the user, not by technical layer. The section applies it file by file. **Narrower here:** it governs where code is put, file by file. It says nothing about how the code inside is designed.
 
@@ -2764,7 +2764,7 @@ change a table format, change one module and the table's schema entry
 
 ## 29. Pure Config Functions — Separate Generation from Orchestration
 
-*Serves strategic point 6 (build and change are two sides of one coin).*
+*Serves foundation pattern 6 (build and change are two sides of one coin).*
 
 *Established practice: pure functions — a functional core with an imperative shell* — the part that computes has no side effects and the part that acts holds no logic. The section applies it to the functions that build CONFIG_DB entries. **Narrower here:** it covers the functions that build entries, and only those. Operations read the node, write records and are not pure.
 
@@ -2800,7 +2800,7 @@ format once; all paths update — because there is only one path.
 
 ## 30. Respect Abstraction Boundaries
 
-*Serves strategic point 4 (nodes and interfaces) and strategic point 5 (one implementation per primitive).*
+*Serves foundation pattern 4 (nodes and interfaces) and foundation pattern 5 (one implementation per primitive).*
 
 *Established practice, applied: encapsulation* — an object's data is reached through the object's own operations. That is the broader practice; the section is its application to the Node and the Interface. **Narrower here:** where an operation's subject is a container (a PortChannel and its members), the container is the object, not the member interface (§6).
 
@@ -2831,7 +2831,7 @@ this. It never re-implements the operation.
 
 ## 31. Node as Device Isolation Boundary
 
-*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 *Established practice, applied: encapsulation of state, with no shared mutable state* — each instance owns its state and nothing reaches it from outside. That is the broader practice; the section is its application to one Node per device. **Narrower here:** isolation is per device. Work that spans devices is not brought inside to coordinate it; it belongs to the orchestrator above (§8).
 
@@ -2883,7 +2883,7 @@ mirrors the operational topology: per-device, not centralized.
 
 ## 32. Verb-First, Domain-Intent Naming
 
-*Serves strategic point 9 (all change moves forward).*
+*Serves foundation pattern 9 (all change moves forward).*
 
 §15 requires that a forward action has an
 opposite, the device baseline excepted. If functions are named after infrastructure
@@ -2947,7 +2947,7 @@ means.
 
 ## 33. Public API Boundary — Types Express Intent, Not Implementation
 
-*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 *Established practice, applied: information hiding behind a facade* — consumers depend on a small stable surface and not on what is behind it. That is the broader practice; the section is its application to the public API package. **Narrower here:** the surface is the public API package and its HTTP form. It is not a compatibility layer, and it keeps nothing alive for older callers (§38).
 
@@ -2991,7 +2991,7 @@ structure must already be in place when they do.
 
 ## 34. Structural Guardrails
 
-*Serves strategic point 5 (one implementation per primitive) and strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 5 (one implementation per primitive) and foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 *Established practice, applied: layered architecture and don't-repeat-yourself* — dependencies point one way, and a thing is defined once. Those are the broader practices; the section is five applications of them. **Narrower here:** the five rules are the whole of it. The names explain them; they are not a request to add layers or abstractions beyond these five.
 
@@ -3039,7 +3039,7 @@ The working conventions that prevent the slow erosion of Parts I–VII.
 
 ## 35. Normalize at the Boundary
 
-*Serves strategic point 8 (the same pattern for the same class of problem).*
+*Serves foundation pattern 8 (the same pattern for the same class of problem).*
 
 *Established practice: canonicalization at the boundary* — input is put in one canonical form where it enters, and the inside trusts that form. The section applies it to names. **Narrower here:** it covers names, once, where they enter. It is not a general input-cleaning layer, and operations do not normalize again.
 
@@ -3060,7 +3060,7 @@ never re-normalizes names.
 
 ## 36. Platform Patching — Fix Bugs, Don't Reinvent Features
 
-*Serves strategic point 10 (database only).*
+*Serves foundation pattern 10 (database only).*
 
 A Redis-first system (§4) must resist workarounds that invent custom
 CONFIG_DB tables or parallel code paths to replace the community-intended
@@ -3090,7 +3090,7 @@ costs if possible, and it is temporary.
 
 ## 37. Observe Behavior, Don't Trust Schemas
 
-*Serves strategic point 11 (testable at the primitive level).*
+*Serves foundation pattern 11 (testable at the primitive level).*
 
 *Established practice, applied: empirical testing against the real system* — what a system does is established by observing it, not by reading its interface description. That is the broader practice; the section is its application to SONiC's daemons. **Narrower here:** a claim about a daemon is acted on only when an observation on a real device is recorded behind it. An unobserved worry is not a reason to add ordering, waits or workarounds.
 
@@ -3119,7 +3119,7 @@ Before implementing a SONiC feature:
 
 ## 38. Greenfield — Backwards Compatibility Is a Non-Goal
 
-*Serves strategic point 12 (greenfield).*
+*Serves foundation pattern 12 (greenfield).*
 
 A greenfield system has no installed base. When a format or API changes,
 change it everywhere in one commit. No compatibility shims, no
@@ -3179,7 +3179,7 @@ clean.
 
 ## 40. Testing Discipline
 
-*Serves strategic point 11 (testable at the primitive level).*
+*Serves foundation pattern 11 (testable at the primitive level).*
 
 *Established practice, applied: tests that cannot pass vacuously, and waiting on a condition with a time limit* — a check must be able to fail, and a wait must be on a fact. Those are the broader practices; the section is their application to device tests. **Narrower here:** only configurations the system considers valid are tested, and against real SONiC, not a mock.
 
@@ -3223,7 +3223,7 @@ from a different angle.
 
 ## 41. HTTP API Boundary — Wire Shape Mirrors Canonical Types
 
-*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+*Serves foundation pattern 2 (newtron is a platform, not a workflow application).*
 
 The boundary between an HTTP API and its consumers is a typing
 surface. Every choice about that boundary's shape is a choice about
@@ -3298,7 +3298,7 @@ adding the canonical type, not by removing the summary.
 
 ## 42. CONFIG_DB Composite Key Is the Identity
 
-*Serves strategic point 10 (database only).*
+*Serves foundation pattern 10 (database only).*
 
 *Established practice: the natural key* — a row is identified by the key its own data gives it. The section applies it to CONFIG_DB's composite keys and to what counts as an update. **Narrower here:** the key is SONiC's, not ours to design. The rule decides what is an update and what is a remove and add; it does not limit the constraints the system chooses to place on a design.
 
@@ -3345,7 +3345,7 @@ isn't updating — it's deleting one row and creating another.**
 
 ## 43. In-Place Update Is Delivered In Place
 
-*Serves strategic point 10 (database only).*
+*Serves foundation pattern 10 (database only).*
 
 *Established practice, applied: the hitless, or in-service, update* — a change is made without taking the thing out of service. That is the broader practice; the section is its application to how a row of CONFIG_DB is rewritten. **Narrower here:** it applies to an `update` and only to that. A teardown or a refresh must remain a visible removal so the device's programs clean up; making every write hitless would break that.
 
@@ -3398,7 +3398,7 @@ the caller, not the delivery mechanism, must say which.**
 
 ## 44. An Invariant Declares Its Enforcement
 
-*Serves every strategic point: it governs how the rules in this document are kept.*
+*Serves every foundation pattern: it governs how the rules in this document are kept.*
 
 A rule is only as strong as whatever enforces it. Systems accumulate
 invariants faster than they accumulate enforcement, and the gap between the
@@ -3582,7 +3582,7 @@ idea with a name outside this system. Where the name fits precisely, the section
 where the section applies a broader practice, the section names that and says so. Either
 way the idea is not original to this system, and no credit is taken for it. The name
 says where the idea comes from; it is not a licence. What binds is the section and the
-strategic point it serves, and each practice line ends by saying where the system is
+foundation pattern it serves, and each practice line ends by saying where the system is
 narrower than the practice. · **C** =
 conviction — a choice specific to this architecture, with no outside name that fits it,
 that a competent engineer could reasonably make differently · **S** = style preference —

@@ -14,7 +14,7 @@ Before either reader does anything, both need the same map:
 
 | Document | What it is | Path |
 |----------|-----------|------|
-| Strategic points | What newtron is for, in the owner's words | `docs/strategic-points.md` |
+| Foundation patterns | What newtron is for, in the owner's words | `docs/newtron-foundation-patterns.md` |
 | Design Principles | Why newtron works the way it does: each principle, its reasons and limits | `docs/DESIGN_PRINCIPLES.md` |
 | newtron reference | The code that carries each principle out, and where it does not yet | `docs/DESIGN_PRINCIPLES_NEWTRON.md` |
 | Pipeline Architecture | The unified pipeline: Intent → Replay → Render → Deliver | `docs/newtron/unified-pipeline-architecture.md` |
@@ -48,7 +48,7 @@ months ago. The discipline pays for itself — but you have to hold the line.
 Read the architecture docs yourself. You cannot correct Claude if you don't know
 what "correct" looks like:
 
-1. `docs/strategic-points.md` and `docs/DESIGN_PRINCIPLES.md` — the "why"
+1. `docs/newtron-foundation-patterns.md` and `docs/DESIGN_PRINCIPLES.md` — the "why"
 2. `docs/newtron/unified-pipeline-architecture.md` — the "how"
 3. `docs/ai-instructions.md` — the behavioral contract you are both bound by
 
@@ -213,7 +213,7 @@ Before any work on newtron, read these documents in order. Do not skip any.
 Do not work from CLAUDE.md summaries — read the authoritative sources.
 
 1. `docs/ai-instructions.md` — your behavioral contract
-2. `docs/strategic-points.md` — what newtron is for
+2. `docs/newtron-foundation-patterns.md` — what newtron is for
 3. `docs/DESIGN_PRINCIPLES.md` — why newtron works the way it does
 4. `docs/newtron/unified-pipeline-architecture.md` — the pipeline model
 5. `CLAUDE.md` — project-specific rules (derivative of the above)
@@ -249,7 +249,7 @@ has not been captured anywhere yet.
 Which source to trust depends on the question, and `ai-instructions.md` §20 gives
 the rule in full. In brief: for *what the system does today*, the code outranks
 every document that describes it; for *what the system should do*, the owner's
-directives in the conversation come first, then `docs/strategic-points.md`, then
+directives in the conversation come first, then `docs/newtron-foundation-patterns.md`, then
 the principles and architecture documents, and code that does otherwise does not
 make a rule stale. §20 also says what to do when a rule and the code differ. Read
 it; do not act on this paragraph alone.

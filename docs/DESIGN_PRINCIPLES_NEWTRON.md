@@ -3,7 +3,7 @@
 **Who this is for.** This document is written primarily for coding agents
 that develop and extend newtron. It is the companion to
 [`DESIGN_PRINCIPLES.md`](DESIGN_PRINCIPLES.md), which states each principle,
-and to [`strategic-points.md`](strategic-points.md), which states what those
+and to [`newtron-foundation-patterns.md`](newtron-foundation-patterns.md), which states what those
 principles serve.
 
 **What this document is, and is not.** `DESIGN_PRINCIPLES.md` owns every

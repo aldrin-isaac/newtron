@@ -6,7 +6,7 @@ Read these before making design decisions or writing code in unfamiliar areas:
 
 | Document | Path | Contents |
 |----------|------|----------|
-| Strategic points | `docs/strategic-points.md` | The twelve points that state what newtron is for; every principle names the point it serves |
+| Foundation patterns | `docs/newtron-foundation-patterns.md` | The twelve patterns that state what newtron is for; every principle names the pattern it serves |
 | Design principles | `docs/DESIGN_PRINCIPLES.md` | Every principle: the rule, its reasons and its limits |
 | newtron reference | `docs/DESIGN_PRINCIPLES_NEWTRON.md` | How newtron's code carries each principle out — packages, functions, tables, tests — and, under "State today", where the code does not yet do what the principle asks |
 | newtron HLD | `docs/newtron/hld.md` | Architecture, verification primitives, Redis interaction model |
@@ -313,7 +313,7 @@ What a removal takes with it:
   Anything that falls into a service's context is acted on by the service's cleanup,
   whether or not it existed before the service was applied. There is no marker for
   who made it. "It is not advisable to take apart the members of a service
-  composite" (`docs/strategic-points.md`, point 4).
+  composite" (`docs/newtron-foundation-patterns.md`, pattern 4).
 - **Refuse, naming the dependents.** When the last service using a thing is removed
   and something an operator attached to that thing by a primitive remains — a member
   port on its VLAN, a static route in its VRF, a BGP peer on its address — the

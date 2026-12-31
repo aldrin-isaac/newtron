@@ -603,7 +603,7 @@ applies to it.
     fix that design; and
   - it stands in a document the project keeps as binding: the project's
     statement of what it is for, its principles and architecture documents (in
-    newtron: `docs/strategic-points.md`, `docs/DESIGN_PRINCIPLES.md` and
+    newtron: `docs/newtron-foundation-patterns.md`, `docs/DESIGN_PRINCIPLES.md` and
     `docs/newtron/unified-pipeline-architecture.md`), a design document the
     project marks as ratified, the project instructions file (CLAUDE.md) for
     the procedures and checks it states itself, a reference document for its
