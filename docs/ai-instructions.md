@@ -627,12 +627,17 @@ applies to it.
   has — a function was renamed, a signature changed, a helper was extracted or
   inlined — the line is a stale description. If one has, it is a difference
   between a rule and the code.
-  A reference document is sorted sentence by sentence, in every section of it.
-  A code name, a key form, a table of names or a step for working in the code
-  is a description, and is corrected when it goes stale. A sentence that says
-  how the system behaves — what happens, what is refused, in what order — is
-  treated as a rule: when the code does not match it, it is not reworded to fit
-  the code. The difference is handled like any other between a rule and the
+  In a reference document, what decides is the kind of difference, not the
+  kind of sentence. When its text no longer matches the code, ask what moved
+  in the code. If only what things are called moved — a function, a constant,
+  a key or a file was renamed, and the system does what it did — the text is a
+  stale description and is corrected; so is a table of names that lacks an
+  entry, a step for working in the code, and a note on the state of the code
+  ("State today") that is out of date. If what the system does moved — what
+  happens, what is refused, in what order, with what values — the text is
+  treated as a rule and is not rewritten to fit the code, even where the same
+  sentence also carries a code name. If you cannot tell which, it is the
+  second. The difference is then handled like any other between a rule and the
   code (below), and `docs/editing-guidelines.md` §11 says where it is written
   down.
 - A **proposal** — a design document marked as proposed or not built — is
@@ -660,9 +665,13 @@ are not the rule: a status note saying the code does not yet meet a rule, which
 is removed when your change closes the gap; a code name, a signature, or a
 call path that your change respelled or restructured without changing what
 happens, in what order, or through which entry point; a table or an example
-that lists the thing you changed; and a procedure the project instructions
-file states, when the change the task asked for is what alters that
-procedure. The rule itself is
+that lists the thing you changed; a procedure the project instructions file
+states, when the change the task asked for is what alters that procedure; and
+a reference document's sentence about how the system behaves, when the change
+the task asked for is what alters that behaviour and no principles or
+architecture document states the same thing. Treating that sentence as a rule
+protects it from being reworded to fit code that drifted; it does not hold it
+against a change the project owner asked for. The rule itself is
 not touched. `docs/editing-guidelines.md` §46 lists where to look. One document
 is outside all of this: the project's statement of what it is for is never
 edited without the project owner's word, so a note in it that your change has
@@ -726,6 +735,12 @@ briefs > memory**
     only they can say which. This is the same stop as §1 and §10. No wait is
     needed when the directive itself shows the record is in mind (it names the
     record, or says it replaces it).
+    Nor is a wait needed for the two kinds of sentence that simply follow the
+    code — a procedure the project instructions file states, and a reference
+    document's sentence about how the system behaves that no principles or
+    architecture document states — when the directive is itself the change to
+    what they describe. Those are brought up to date with the change
+    ("Rules and descriptions", above).
   - *Writing it down.* A directive that overturns a rule is not finished until
     the document that holds the rule says the new thing, in the project owner's
     words. If they have not said how the document should read, ask. Otherwise

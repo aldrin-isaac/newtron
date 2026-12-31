@@ -220,8 +220,10 @@ Do not work from CLAUDE.md summaries — read the authoritative sources.
 
 `docs/DESIGN_PRINCIPLES_NEWTRON.md` is the reference to open beside the code: it
 names the functions and tables that carry each principle out, and where the
-code does not yet do so. It describes the code and gives the steps for working
-in it; the principles themselves are stated in `docs/DESIGN_PRINCIPLES.md`.
+code does not yet do so. It names the code and gives the steps for working in
+it. Its sentences about how the system behaves are not to be rewritten to fit
+the code (`ai-instructions.md` §20); the principles themselves are stated in
+`docs/DESIGN_PRINCIPLES.md`.
 
 After reading, you should be able to answer these questions (answers are in the
 cited docs, not restated here):
