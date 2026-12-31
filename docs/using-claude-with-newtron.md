@@ -69,7 +69,7 @@ deleted. Fix: "Design from the architecture as if no code exists"
 
 **Speculative assertions.** Claude states "this function calls X" without having
 read the code. You'll recognize it when Claude answers too quickly about
-unfamiliar code. Fix: "Did you grep for the call site?"
+unfamiliar code. Fix: "Did you trace the call in the code (`ai-instructions.md` §26)?"
 
 **Single-instance fixes.** Claude fixes a bug in one operation without searching
 for the same pattern in other operations. You'll recognize it when the same

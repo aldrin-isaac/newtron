@@ -176,7 +176,8 @@ The principles documents are where this is easiest to get wrong, because a princ
 
 - **Where the pipeline architecture document states the rule,** in prose or in a trace, it carries its own statement beside that place — whether it is the rule's only home or a principle states the same rule too.
 - **Where one of these statements exists and another does not,** the difference is already recorded. An agent whose task covers a document that lacks its statement adds it there; nothing is reported. Any other agent leaves it, including an agent whose task covers only a document that already has it.
-- **In the reference sections that have no counterpart in `DESIGN_PRINCIPLES.md`,** a code name or a listed key form that the code no longer has is an ordinary stale description, and is corrected. A sentence there that says how the mechanism is meant to behave, and that the code does not match, is treated as a rule: it is not reworded. First check whether `DESIGN_PRINCIPLES.md` or `strategic-points.md` states the same rule: start with the sections the reference section's first lines name, where they name any, and then search `DESIGN_PRINCIPLES.md` for the rule itself. If one does, this is an ordinary difference between that rule and the code. If none does, the reference section is the rule's only home, and the statement is written once, under **State today** in that section.
+- **In the reference, sentences are sorted one by one, in every section.** A code name, a key form, a table of names or a step for working in the code is a description: when the code no longer has it, it is corrected. A sentence that says how the system behaves — what happens, what is refused, in what order — is treated as a rule: when the code does not match it, it is not reworded. Check whether `DESIGN_PRINCIPLES.md` or `strategic-points.md` states the same rule: start with the principle the section's first line names, and with any other sections it names, then search `DESIGN_PRINCIPLES.md` for the rule itself. If one does, this is an ordinary difference between that rule and the code. If none does, the reference section is the rule's only home, and the statement is written once, under **State today** in that section.
+- **Documents that only describe the code say what it does today** — HOWTOs, LLDs, HLDs, API references. Where a rule asks for behaviour the code does not yet have, such a document describes the code as it is, and may add that the rule asks otherwise, with a citation. An agent whose task is to edit one of them corrects a sentence that promises behaviour the code does not have; it does not leave it standing until the gap is closed. The rule is untouched.
 
 An agent whose task is to edit one of the documents where such a difference is written down — `DESIGN_PRINCIPLES.md`, the reference, or the pipeline architecture document — and who comes upon a difference that nothing records, does three things:
 
@@ -886,9 +887,11 @@ not complete until the others have been checked:
   rule and the code: write the statements of it as §11 says, in the documents
   the task covers. It is never a
   reason to soften the principle.
-- **The code changes** → update the names and tables in the reference, and any
-  table or example in `DESIGN_PRINCIPLES.md` that lists the thing changed
-  (search that document for the name). If the
+- **The code changes** → update the names and tables in the reference, any
+  table or example in `DESIGN_PRINCIPLES.md` that lists the thing changed, and
+  any trace in the pipeline architecture document that shows the code you
+  changed (search each for the name of what you changed, and of what calls
+  it). If the
   change closes a recorded gap, remove every statement of it: the "State today"
   entry in the reference, every statement of it in `DESIGN_PRINCIPLES.md` (a gap
   may be stated in more than one section; search for it), any statement of it
@@ -938,10 +941,10 @@ what a sentence says and cannot ask what it meant. Each has one job:
 |---|---|---|
 | `strategic-points.md` | What newtron is for, as the owner states it | Rules |
 | `DESIGN_PRINCIPLES.md` | Each principle: the rule, its reasons, its limits, and one plain sentence wherever the rule is not yet met | Rules |
-| `DESIGN_PRINCIPLES_NEWTRON.md` | For each principle: the packages, functions, tables and tests that carry it out, and under **State today** the code that does not yet do it. Its sentences say what the code does. It may also give a developer the steps for carrying a principle out in this code ("when adding an operation: …"); the principle's reasons and limits are not repeated | Descriptions, including the steps it gives |
+| `DESIGN_PRINCIPLES_NEWTRON.md` | For each principle: the packages, functions, tables and tests that carry it out, and under **State today** the code that does not yet do it. It may also give a developer the steps for carrying a principle out in this code ("when adding an operation: …"); the principle's reasons and limits are not repeated | Its code names, tables and steps are descriptions. Its statements of how the system behaves are treated as rules (§11) |
 
-Because the reference is a description, a name in it that no longer exists in
-the code is a defect in the reference, never a licence to create the thing.
+A name in the reference that no longer exists in the code is a defect in the
+reference, never a licence to create the thing.
 
 **Rules:**
 

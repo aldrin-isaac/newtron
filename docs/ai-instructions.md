@@ -606,7 +606,8 @@ applies to it.
     newtron: `docs/strategic-points.md`, `docs/DESIGN_PRINCIPLES.md` and
     `docs/newtron/unified-pipeline-architecture.md`), a design document the
     project marks as ratified, the project instructions file (CLAUDE.md) for
-    the procedures and checks it states itself, and the project's working
+    the procedures and checks it states itself, a reference document for its
+    statements of how the system behaves (below), and the project's working
     rules for agents — this file, `docs/editing-guidelines.md` and
     `docs/code-review.md`.
 - A **description** says what the code does, including what it accepts and what
@@ -626,10 +627,14 @@ applies to it.
   has — a function was renamed, a signature changed, a helper was extracted or
   inlined — the line is a stale description. If one has, it is a difference
   between a rule and the code.
-  A statement of how a mechanism is meant to behave, in a reference document,
-  is treated as a rule and is not reworded to fit the code. Where no rule
-  document states that rule, its only home is the reference section
-  (`docs/editing-guidelines.md` §11).
+  A reference document is sorted sentence by sentence, in every section of it.
+  A code name, a key form, a table of names or a step for working in the code
+  is a description, and is corrected when it goes stale. A sentence that says
+  how the system behaves — what happens, what is refused, in what order — is
+  treated as a rule: when the code does not match it, it is not reworded to fit
+  the code. The difference is handled like any other between a rule and the
+  code (below), and `docs/editing-guidelines.md` §11 says where it is written
+  down.
 - A **proposal** — a design document marked as proposed or not built — is
   neither. It has no force until the project owner adopts it.
 
@@ -654,8 +659,10 @@ The same holds for the parts of binding documents that describe the code and
 are not the rule: a status note saying the code does not yet meet a rule, which
 is removed when your change closes the gap; a code name, a signature, or a
 call path that your change respelled or restructured without changing what
-happens or in what order; and a table or an example that lists the thing you
-changed. The rule itself is
+happens, in what order, or through which entry point; a table or an example
+that lists the thing you changed; and a procedure the project instructions
+file states, when the change the task asked for is what alters that
+procedure. The rule itself is
 not touched. `docs/editing-guidelines.md` §46 lists where to look. One document
 is outside all of this: the project's statement of what it is for is never
 edited without the project owner's word, so a note in it that your change has
@@ -669,13 +676,16 @@ requirement to change, do not rewrite the sentence to fit your code. Write the
 code so that it keeps the requirement. If the task cannot be done that way,
 stop and ask (§1). This applies where the existing code keeps the requirement.
 Where the existing code already breaks it, and the sentence stands in a
-document that is not binding, you cannot tell which of the two is right: that
+document that is not binding (an HLD, an LLD, an RCA, a code comment), you
+cannot tell which of the two is right: that
 is the case of the paragraph above, so stop and ask before writing code that
 depends on it.
 
 When a description and the code differ, the code is the fact, and the
-description is stale — unless a rule states the same thing, in which case it is
-a difference between a rule and the code (below). A description that was
+description is stale. If a rule states the same thing, there is also a
+difference between that rule and the code (below); the description is still
+stale, and is still corrected to say what the code does today, as this
+paragraph says. The rule is not touched. A description that was
 already stale before the task is corrected when the task is to edit or update
 the document it stands in. Otherwise — including when the task is to audit the
 document — it is reported (§28). One document is never corrected this way: the project's
