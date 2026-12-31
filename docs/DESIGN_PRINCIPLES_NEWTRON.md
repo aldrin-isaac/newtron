@@ -692,10 +692,12 @@ When adding an operation: write the method with `writeIntent`, add its
 - Both modes skip the drift check, save the configuration afterwards
   (`SaveConfig`), and use the same `Reconcile` method. There is no second
   path that writes corrections.
-- **A deployed definition that was edited** is not repaired by reconcile:
-  the way back is to put the definition back. The exception is the content
-  of a content-hashed object, which is meant to change; there the device is
-  reconciled (`DESIGN_PRINCIPLES.md` §21).
+- **A deployed definition that was edited** leaves the operator a decision
+  (`DESIGN_PRINCIPLES.md` §21): run `Reconcile`, which applies the change
+  and can disrupt, or restore the original definition, after which the
+  comparison is clean again and nothing is written. newtron refuses other
+  writes to the device until one of the two is done. The content of a
+  content-hashed object is meant to be the exception (§25).
 
 **State today.** The drift comparison does not tell the three causes apart:
 the device was edited, a deployed definition was edited, or newtron's own

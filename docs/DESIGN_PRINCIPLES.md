@@ -96,8 +96,8 @@ system's own code. Or the intent moved: an operator edited a spec, so
 the rebuilt expectation no longer matches a device still faithfully at
 its last-applied state — and the guard freezes writes to every device
 using that spec until the device and the expectation agree again: the
-spec is put back, or, where the edit was to content that is meant to
-change (§25), the device is reconciled. Both surface as drift, and the
+operator reconciles the device to the changed spec, which can be
+disruptive, or restores the original definition, which is not (§21). Both surface as drift, and the
 guard blocks on both — it cannot tell them apart, so editing a spec
 freezes writes as though someone had edited the device (§21). Resisting
 on both is intended, with one exception. A deployed spec is not meant to
@@ -536,7 +536,8 @@ projection and device CONFIG_DB disagree in a way the guard can see, the
 drift guard fires. The
 operator must reconcile (overwrite the device to match intent),
 rebuild the device, or — where a deployed spec was changed —
-put the spec back (§21).
+decide between reconciling to the change and restoring the original
+definition (§21).
 
 Different operation types interact with this model differently:
 
@@ -894,7 +895,8 @@ Fresh resolution is how a change to a deployed definition is noticed, not
 how it is delivered. A deployed definition is not meant to be changed,
 apart from the content of content-hashed objects (§25). If one is, the next
 unit of work sees the change, finds that the device no longer matches, and
-the system resists further change until the definition is put back (§21).
+the system resists further change until the operator has reconciled the
+device to the change or restored the original definition (§21).
 The copy a record keeps for its own cleanup (§22) is not a kept view:
 nothing resolves through it.
 
@@ -2264,10 +2266,16 @@ second system.
 
 The way back depends on the form of the drift. A device that no longer
 holds what its own records say is reconciled. A deployed spec that was
-changed, other than in the content of a content-hashed object (§25), is put
-back to what it was; reconciling a device first would apply the unintended
-value to it. The same holds for a deployed definition that
-was removed by mistake: it is put back.
+changed, other than in the content of a content-hashed object (§25), may
+have been changed on purpose. The network must converge to specification;
+from a lifecycle perspective, the goal is to achieve this non-disruptively
+in a production network. Whether the change is desired or not, forcing the
+network to reconcile to it can be disruptive. So while what is deployed
+does not match the spec, the system prefers to prevent any change, and the
+operator has to decide: reconcile, and potentially disrupt users, or
+restore the original definition. Restoring it errs on the side of not
+disrupting the production network. A deployed definition that was removed
+by mistake is put back.
 
 Reconcile supports two modes. Full mode rewrites everything the system owns in the device's CONFIG_DB
 from the projection (a config reload followed by a complete
@@ -3522,11 +3530,12 @@ the device. The missing piece is data, not a comparison: a diff written
 against today's records reports whichever derived values happen to be
 recomputed, which is a proxy for the quantity rather than the quantity.
 So drift is reported without separating its two causes, and a spec edit
-is treated exactly like a device edit — writes freeze, rather than the
-spec change being carried as a refresh the device is simply behind on.
+is treated exactly like a device edit: writes freeze, and the refusal
+does not say which of the two happened.
 
 Resisting is the intended behaviour when a deployed spec is changed,
-because deployed specs are not meant to change. The exception is the
+because reconciling to the change can disrupt a production network; the
+choice between that and restoring the definition is the operator's (§21). The exception is the
 content of content-hashed objects (§25), which is meant to change under
 deployed services; treating that as drift is the part that does not yet
 match the intent.

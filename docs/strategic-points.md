@@ -1,4 +1,4 @@
-# What newtron is — strategic points (draft 25)
+# What newtron is — strategic points (draft 26)
 
 Status: draft for Aldrin's review. Wording improved by Claude from Aldrin's statements, then checked against those statements and tested with readers who had no other knowledge of newtron. `DESIGN_PRINCIPLES.md`, `DESIGN_PRINCIPLES_NEWTRON.md` and `CLAUDE.md` refer to it.
 
@@ -38,7 +38,7 @@ newtron protects its own coherence. It resists change on a switch that has drift
 - the switch no longer holds what its own records say it should hold;
 - a deployed specification was changed, other than the content of objects that follow the content-hashed approach.
 
-The way back depends on the form. A switch that no longer holds what its records say is reconciled. A deployed specification that was changed is put back to what it was; reconciling a switch first would apply the unintended value to it.
+The way back depends on the form. A switch that no longer holds what its records say is reconciled. A deployed specification may have been changed on purpose. Whether the change is desired or not, forcing the network to reconcile to it can be disruptive. So while what is deployed does not match the specification, newtron prefers to prevent any change, and the operator has to decide: reconcile, and potentially disrupt users, or restore the original definition. Restoring it errs on the side of not disrupting the production network.
 
 A change to the content of a content-hashed object is not a reason to resist: those are the service features that can be changed on day 2 (point 8). Apart from them, deployed specifications should not be changed, and if one is, newtron resists too. A specification that is not deployed anywhere can be changed freely. This holds at least for now.
 
@@ -80,7 +80,7 @@ A build is a device-level composite of service-level composites, defined in `top
 
 ## 7. The network does not follow a specification change by itself
 
-Specifications may change at any time. The network cannot, and must not, follow such a change immediately. Each switch therefore stores records of the intent it was deployed with, with values rendered out. Those stored records are what is needed to move the network from its current state toward any new intent. Making this bullet-proof is the current challenge.
+The network must converge to specification. From a lifecycle perspective, the goal is to achieve this non-disruptively in a production network. Specifications may change at any time. The network cannot, and must not, follow such a change immediately. Each switch therefore stores records of the intent it was deployed with, with values rendered out. Those stored records are what is needed to move the network from its current state toward any new intent. Making this bullet-proof is the current challenge.
 
 **What a record is**
 - A record is an instance of a specification. It holds the concrete values that are unique to it, such as VLAN numbers, ports and addresses, and refers upward for the rest. It is the package of parameters given to the function that renders it.
@@ -180,4 +180,4 @@ The HTTP API is the one place with a provision for the future: its routes carry 
 - The last bullet of point 10, taken from the project's documents.
 - The sentence under point 12; Aldrin said only "keep greenfield as a conviction".
 - The wording of the two forms of drift in point 2; the ruling on which are resisted is Aldrin's.
-- The sentence in point 2 that a changed deployed specification is put back to what it was: derived from Aldrin's rule that deployed specifications should not be changed.
+- Draft 26 replaced a sentence of Claude's in point 2 ("is put back to what it was") with Aldrin's statement of the operator's decision, and added his sentence on convergence at the head of point 7. Both are Aldrin's, lightly edited for grammar.

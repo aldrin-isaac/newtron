@@ -114,9 +114,14 @@ Key implications:
 - **Reconcile removes drift** — delta (`ApplyDrift`, only the differences) or full
   (`ConfigReload` + `ReplaceAll`). No promise is made that a reconcile is
   non-disruptive.
-- **The network does not follow a spec change by itself.** A deployed definition is
+- **The network converges to the specification, but not by itself.** The goal is to
+  get there without disrupting a production network. A deployed definition is
   not edited in place: the service is removed first, or a new definition is made and
   interfaces moved to it. The exception is content that is content-hashed (§25).
+  If a deployed definition is changed anyway — on purpose or not — newtron resists
+  further change on the affected devices, and the operator decides: reconcile to
+  the change, which can disrupt, or restore the original definition, which does not
+  (`DESIGN_PRINCIPLES.md` §21). Do not call the changed value a mistake.
 - **A record holds its own values and refers upward** for a value that comes from a
   higher level (a definition, the node, the network). Looking upward is the general
   rule. Cleanup is the one deliberate exception: a record also keeps a copy of the
