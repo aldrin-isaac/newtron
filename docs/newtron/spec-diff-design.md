@@ -5,7 +5,7 @@ plan for Design C, and decision record. No code implements any of them today. A
 partial earlier attempt (#486 rung 0a) was built and removed; the reasons are
 recorded in "What the first attempt got wrong."
 
-## The defect this fixes
+## The gap this closes
 
 Newtron refuses writes to a device whose CONFIG_DB diverges from its projection.
 The guard lives in `Node.Lock`:
@@ -25,29 +25,53 @@ if n.actuatedIntent && len(n.configDB.NewtronIntent) > 0 {
 `RebuildProjection` replays the device's intents **through the current specs**. So
 the comparison is *current-spec projection* vs *device*.
 
-That conflates two events with opposite correct responses:
+That reports two different events as one:
 
-| Event | What happened | Correct response |
-|---|---|---|
-| **Drifted** | Someone edited CONFIG_DB outside newtron | Refuse writes; reconcile the device back |
-| **Behind** | Someone edited a *spec*; the device was never touched | Nothing is wrong with the device — it is stale. Refresh it |
+| Event | What happened | What newtron should do | The ways out |
+|---|---|---|---|
+| **Drifted** | Someone edited CONFIG_DB outside newtron | Refuse writes | Reconcile the device back to its own records |
+| **Behind** | Someone changed a deployed *spec*; the device was never touched | Refuse writes | The operator decides: reconcile to the change, and potentially disrupt users, or restore the original definition |
 
-Today both produce the same outcome: writes refused, with the message *"device
-drifted from intents."* When the cause is a spec edit that message is false — the
-device did not drift. Nothing was edited on it. The intent moved.
+**The refusal is intended in both cases** (`DESIGN_PRINCIPLES.md` §21). The network
+must converge to specification, and the goal is to achieve this non-disruptively in
+a production network. A deployed specification may have been changed on purpose.
+Whether the change is desired or not, forcing the network to reconcile to it can be
+disruptive. So while what is deployed does not match the specification, newtron
+prefers to prevent any change, and the operator has to decide: reconcile, and
+potentially disrupt users, or restore the original definition. Restoring it errs on
+the side of not disrupting the production network.
 
-The operational consequence: **editing a spec freezes writes to every device bound
-to it.** The operator's remedy is `reconcile`, which bypasses the drift guard and
-pushes the full projection — so the spec change reaches the fleet as a side effect
-of an operation named "fix drift," with no point at which the system says *"this
-device is behind; applying will change these fields."* Spec authoring and drift
-repair are different acts, and newtron currently cannot tell them apart or name
-them differently.
+What is wrong today is what the operator is told. Both events produce the message
+*"device drifted from intents (N entries) — reconcile first."* When the cause is a
+changed spec, that message misleads in three ways:
 
-This is not a missing diagnostic. It is a correctness defect in the guard's
-semantics, and `DESIGN_PRINCIPLES_NEWTRON.md` already records it as a known gap — in
-the thesis introduction ("Both surface as drift, and the guard blocks on both") and
-in the "Reconstruction and device state" subsection.
+- **It names the wrong cause.** The device did not drift. Nothing was edited on it.
+  A specification changed.
+- **It names one way out of two.** Restoring the original definition — the way out
+  that does not disrupt the network — is not mentioned.
+- **It does not say what a reconcile would do.** `reconcile` skips the drift guard
+  and delivers the projection, so the spec change reaches every affected device
+  through an operation the message presents as repairing drift. At no point does
+  the system say *"a specification changed; reconciling will change these fields."*
+
+The operator is being asked to make a decision and is not told that there is one.
+`DESIGN_PRINCIPLES.md` records the gap in the thesis introduction ("Both surface as
+drift, and the guard blocks on both") and in the "Reconstruction and device state"
+subsection; `DESIGN_PRINCIPLES_NEWTRON.md` §21 records it under "State today".
+
+### Content that is meant to change while deployed
+
+The content of a content-hashed object — a service's filter — is the exception to
+the rule above: it is meant to change while services stay deployed, and a deployed
+service keeps the object it has until it is refreshed (`DESIGN_PRINCIPLES.md` §25).
+An edit to such content is not a reason to refuse writes.
+
+State today (`DESIGN_PRINCIPLES_NEWTRON.md` §25): deployed objects do not yet stay as
+deployed. An edited filter moves the expected object name for every service that
+uses it, so the guard refuses there too. None of the three designs below treats this
+case separately. In Design C a service record's declared inputs include its filter,
+so a filter edit marks the record behind. Whether it should is not decided in this
+document.
 
 ## The comparison, stated precisely
 
@@ -126,9 +150,9 @@ CONFIG_DB through a non-recorded derivation was invisible to it, and so was one
 whose value the closure carries forward unchanged. It therefore answered a narrower
 question than its name implied, while presenting as the general one.
 
-It also changed no behaviour. The guard still froze writes on a spec edit, still
-with the wrong message. The read existed; the thing that made the read worth
-having did not.
+It also changed no behaviour. The guard's refusal after a spec edit still carried
+the wrong message. The read existed; the thing that made the read worth having did
+not.
 
 Both are recorded here because the shape of the mistake is reusable: a diagnostic
 that reports a *proxy* for the quantity of interest, shipped as though it reported
@@ -138,18 +162,19 @@ the quantity.
 
 Accept that `Applied` is not recoverable by replay, and observe that the operator's
 questions are answerable at device granularity without it. This design is presented
-first because it is the smallest change that fixes the guard's behaviour; Design B
-answers more and costs more.
+first because it is the smallest change that corrects what the guard tells the
+operator; Design B answers more and costs more.
 
 The operator's questions:
 
 > Q1. Is this device current with the specs?
-> Q2. If I refresh it, what changes?
+> Q2. If I reconcile it to the specs, what changes?
 > Q3. Did someone edit this device behind my back?
 
 **Q2 is already answered.** If the device has not been edited, `Current ↔ Actual`
-— today's drift — *is* the pending refresh delta. The entries are exactly the
-fields a refresh would write.
+— today's drift — *is* what a reconcile would deliver. The entries are exactly the
+fields it would write, and they are what the operator weighs when deciding between
+reconciling and restoring the definition.
 
 **Q1 is answerable with one stored value.** `spec.DiskDigest(specDir)` already
 exists: a content hash over every spec file in a network directory, used by the
@@ -164,7 +189,7 @@ ambiguity that drift alone cannot:
 | same | empty | Device current | Proceed |
 | same | non-empty | **Drifted** — specs unchanged, so the device was edited | Refuse; reconcile |
 | differs | empty | Spec changed but does not affect this device | Proceed; re-stamp digest |
-| differs | non-empty | **Behind** — pending spec change | Allow with warning, or require explicit refresh |
+| differs | non-empty | **Behind** — a spec this device uses changed | Refuse; the operator decides: reconcile to the change, or restore the original definition |
 
 The coarse, network-wide digest never produces a false "behind," because the
 classification requires drift to be non-empty: a spec edit touching other devices
@@ -178,20 +203,24 @@ leaves this one with an empty drift and is reported as current.
 2. **Classify in the existing read.** `Drift` returns its entries plus the cause.
    No new endpoint, no new CLI verb, no new public type beyond a field on the
    existing drift response.
-3. **Correct the guard.** `Lock` refuses on `Drifted`. On `Behind` it does not
-   claim the device drifted; it names the real condition and points at refresh.
-4. **Name the operation that resolves it.** "Behind" is repaired by bringing the
-   device up to current specs. Reconcile already delivers the projection; what is
-   missing is the honest name and the "show before do" moment — the drift entries
-   are the preview, and they already exist.
+3. **Correct what the guard says.** `Lock` refuses on `Drifted` and on `Behind`, as
+   it does today. On `Behind` it does not claim the device drifted; it says that a
+   specification changed.
+4. **Name both ways out.** The refusal on `Behind` names the two: reconcile to the
+   change, which can disrupt, or restore the original definition. Reconcile already
+   delivers the projection, and the drift entries already show what it would write.
+   Restoring needs no operation on the device: once the specs are as they were when
+   the digest was stamped, the digest is the same again and the drift is empty.
 
 ### Known limitation, accepted
 
 If a spec changed **and** someone edited the device, the compound case classifies
-as "behind" and the device edit is not separately reported. A refresh then
+as "behind" and the device edit is not separately reported. A reconcile then
 overwrites the unauthorized edit. That is the desired outcome under "no
 brownfield — newtron owns the full CONFIG_DB for any node it manages," so the
-degradation is safe.
+degradation is safe. If the operator restores the definition instead, the digest is
+the same again, the device edit is the only difference left, and the device
+classifies as Drifted.
 
 A per-spec digest set (the specs a device's intents actually reference, each
 hashed) would narrow the coarse network digest and make "differs + empty drift"
@@ -296,7 +325,7 @@ record's digest from the inputs as they stand now and compare:
 | Stored vs current digest | Drift on the device | Meaning | Resolution |
 |---|---|---|---|
 | same for every record | non-empty | **Drifted** — the device changed after delivery | reconcile |
-| differs for some records | non-empty | **Behind** — those records' inputs moved | reconcile applies the spec changes |
+| differs for some records | non-empty | **Behind** — those records' inputs moved | the operator decides: reconcile to the change, or restore the original definition |
 | missing on some records, none differs | non-empty | **Unclassified** — those records predate stamping | reconcile, which stamps them |
 | any | empty | current — some inputs may have moved without changing any row | proceed |
 
@@ -343,8 +372,9 @@ answer if missed.
    replay per intent examined.
 
 The compound case Design A accepts persists here: an input that moved **and** a hand
-edit on the same device classify as Behind, and the reconcile overwrites the edit —
-safe, for the same reason.
+edit on the same device classify as Behind, and a reconcile overwrites the edit —
+safe, for the same reason. If the definition is restored instead, every stored
+digest equals its current one again and the hand edit classifies as Drifted.
 
 **Relationship to A and B.** Design C is the "per-spec digest set" Design A names as
 a refinement, moved from the device onto each intent and made to cover what an
@@ -368,15 +398,28 @@ instead of today's untyped error (which `httpStatusFromError` maps to 500):
   (a commit that stopped between a config delete and its intent delete leaves the
   same signal). The message does not claim which.
 - **behind** — these named records' inputs (specs, node values, or the build) moved
-  since they were written. Reconcile applies the change.
+  since they were written. The refusal names both ways out: reconcile to the change,
+  which can disrupt, or restore the original definition.
 - **unclassified** — some device records carry no digest (written before this
   lands, or left by an interrupted write), so the cause cannot be told.
 
 Node status gains the list of behind records. The guard still refuses in every
-case; nothing about when it refuses changes.
+case; nothing about when it refuses changes. Refusing on **behind** is the intended
+behaviour (`DESIGN_PRINCIPLES.md` §21), and the choice between the two ways out is
+the operator's.
 
-The resolution is `reconcile`, not a per-service refresh: `RefreshService` runs
-through `Execute` and therefore through the same guard.
+The two ways out:
+
+- **Reconcile to the change.** This is `reconcile`, not a per-service refresh:
+  `RefreshService` runs through `Execute` and therefore through the same guard.
+  No promise is made that it is non-disruptive.
+- **Restore the original definition.** Nothing is written to the device. With the
+  inputs as they were when the records were stamped, every stored digest equals its
+  current one and the diff is empty, so the next write proceeds.
+
+Restoring applies when the input that moved is a definition or a node value. When
+it is the build, there is no definition to restore, and the plan does not yet say
+what the refusal names then.
 
 ### The digest
 
@@ -473,7 +516,8 @@ without a device:
   `inputDigest` of that record now; sorted. `unstamped` = records with no digest.
 - `behind` non-empty → cause **behind**: *"device is behind its specs: N intent(s)
   changed inputs since delivery (first five, then "and K more") — M entries differ;
-  reconcile to apply the spec changes"*.
+  reconcile to apply the changes, which can disrupt, or restore the original
+  definitions"*.
 - else `unstamped > 0` → cause **unclassified**, today's message.
 - else → cause **drifted**, today's message unchanged — the drift suite asserts its
   substring (`2node-vs-drift-actuated/08-verify-guard.yaml`).
@@ -523,9 +567,12 @@ lists, so the coverage test reaches those lookups.
   `update-macvpn` on `EXTEND_VLAN300` with its full body but `arp_suppression: false`
   (it replaces the whole definition and nothing refuses an in-use macvpn; `BindMACVPN`
   renders `SUPPRESS_VLAN_NEIGH` from it) → a write on the switch carrying `EBRD` is
-  refused with *"behind its specs"* → node status lists behind records → reconcile →
-  the write succeeds → restore the macvpn → reconcile → drift empty for
-  `14-teardown`.
+  refused with *"behind its specs"* → node status lists behind records. Then both
+  ways out, in this order. Restore: put the macvpn back → the same write succeeds
+  with no reconcile and node status lists no behind records → remove what the write
+  made. Reconcile: make the edit again → the write is refused again → reconcile →
+  the write succeeds → remove what it made → restore the macvpn → reconcile → drift
+  empty for `14-teardown`.
 - Re-run: both drift suites; 2node-vs/ngdp-primitive and 2node-vs-service (snapshot
   and reconcile-provision paths); 2node-ngdp-service; 1node-vs-config (loopback);
   1node-vs-basic and 1node-vs-architecture (they read write results).
@@ -562,7 +609,7 @@ the API mapping and status field. No per-operation code changes.
 | New public types | 2 | 0 (a field on an existing response) | 0 (fields on an existing response) | 0 (fields on an existing response) |
 | New client methods | 1 | 0 | 0 | 0 |
 | Internal machinery | ~150 lines + test | one stored value, one classifier, one guard branch | a change to how every record is written, plus the recorded-set closure | one digest function over declared inputs, one stamp in the intent writer, one classifier (~200–250 lines) |
-| Behaviour changed | none | the write-guard defect is fixed | the write-guard defect is fixed | the write-guard defect is fixed |
+| Behaviour changed | none | the refusal names the cause and both ways out | the refusal names the cause and both ways out | the refusal names the cause and both ways out |
 | Question answered | recorded params its replay recomputed | is this device current, and if not, why | which fields differ, and whether the device or the spec moved | which operations are behind |
 | Granularity | partial, per param | per device | per field | per intent |
 
@@ -574,7 +621,7 @@ adding a verb.**
 Newtron exposes five comparison reads — `drift`, `projection-diff`, `snapshot`,
 `snapshot-diff`, plus reconcile's delta. Adding a sixth to answer "behind" would
 be bloat, and that is precisely what rung 0a did. None of the designs here adds one:
-both take the comparison operators already use and make it say which of two things
+each takes the comparison operators already use and make it say which of two things
 it found.
 
 The coherence argument is stronger than the feature argument, and it holds for
@@ -584,40 +631,45 @@ any of the designs:
   from expectations" where expectations silently include spec edits. Afterward it
   means "the device was changed outside newtron" — one cause, one remedy. An
   overloaded term is a §13 problem (same concept, same name) and this retires it.
-- **It restores a principle the code currently contradicts.** "The device is the
-  source of reality; specs are intent" implies that an intent edit and a reality
-  edit are different events. The guard treats them identically. Naming them apart
-  brings the implementation back to the thesis.
+- **It lets the operator make the decision the principle gives them.** A changed
+  deployed specification leaves the operator a choice between reconciling to the
+  change and restoring the original definition (`DESIGN_PRINCIPLES.md` §21). The
+  guard refuses in both cases, as it should, and tells the operator the same thing
+  in both. Naming them apart is what makes the choice visible.
 - **It makes the system more predictable, not more capable.** The operator-visible
-  change is that spec authoring stops producing a false accusation against a
-  device and stops silently freezing the fleet.
+  change is that a spec edit stops producing a false accusation against a device,
+  and that a refusal caused by one says so, names the records affected and names
+  both ways out. Writes are still refused while what is deployed does not match the
+  specification.
 
-The honest counterweight: the *entire* operational benefit could be approximated
-by improving the guard's error message to hedge ("device diverged — a spec change
-or a device edit"). That is nearly free and dishonest in a smaller way: it admits
-the system cannot tell, and leaves the write-freeze in place. Design A is the
-smallest thing that lets the system actually know.
+The honest counterweight: much of the operational benefit could be approximated by
+rewording the guard's error message to hedge ("device diverged — a spec change or a
+device edit; reconcile, or restore the definition if one changed"). That is nearly
+free and dishonest in a smaller way: it admits the system cannot tell, and leaves
+the operator to find out which of the two happened. Design A is the smallest thing
+that lets the system actually know.
 
 **Between the designs.** Design A is the right first build if the guard's
-behaviour is the only thing that matters: it is small, it changes no record-writing
+message is the only thing that matters: it is small, it changes no record-writing
 path, and its coarse network digest never produces a false "behind" because the
 classification requires drift to be non-empty. Design C is the right build if the
 operator's question is "which operations are behind?" — it names the operations, and
 it is the only design that does so without recording applied values. Design B is the
-right build if the per-field question is being asked — "which fields will a refresh
-change?" — or if applied state is wanted for its own sake. Each is an alternative;
+right build if the per-field question is being asked — "which fields will a
+reconcile change?" — or if applied state is wanted for its own sake. Each is an alternative;
 building one and then another discards the first. None is required for teardown
 exactness (see Design B, "Two goals").
 
 **Recommendation: build none until a spec edit against a live fleet is an
-operation someone actually performs.** The defect is real but latent — it bites
-whoever edits a spec while devices are provisioned. Until then, the gap is recorded
+operation someone actually performs.** The gap is real but latent — it misleads
+whoever changes a spec while devices are provisioned. Until then, the gap is recorded
 in "Reconstruction and device state", and this document is the plan. Deferring is consistent
 with how this project has treated speculative enhancements (resolution provenance,
 saga): the design is written down, the trigger is named, the code is not written.
 
 **Trigger to build:** the first time a spec edit on a provisioned network produces
-the "device drifted from intents" refusal in an operator's workflow.
+the "device drifted from intents" refusal in an operator's workflow. The refusal is
+the intended behaviour; what it tells the operator is what needs building.
 
 ## Three questions, three mechanisms
 
