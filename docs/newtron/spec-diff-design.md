@@ -97,6 +97,22 @@ moment the new release ran, with no spec edited and no device touched. Replay go
 through the code as well as the specs, so a code change is a spec change as far as
 `Current` is concerned.
 
+A release that does this is not an ordinary event. It is the consequence of bad
+testing, and it should never happen in production. If it does, the drift check
+should prevent it from doing damage. The check does refuse every ordinary write on
+the affected devices, so the release changes nothing by itself. Three things limit
+that protection today:
+
+- `reconcile` skips the drift check, and the refusal says "reconcile first". An
+  operator who follows it delivers the new rendering to the device.
+- The check compares owned tables only. A rendering change outside them is not
+  noticed.
+- The check is skipped on a device that holds no intent records
+  (`DESIGN_PRINCIPLES_NEWTRON.md` §21, "State today").
+
+The designs below classify this cause so that the refusal can name it. They do not
+make it an accepted way for a device to fall behind.
+
 ## Why replay cannot produce `Applied`
 
 Reconstruction replays each intent against *current* specs, so what it produces is

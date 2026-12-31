@@ -704,6 +704,12 @@ the device was edited, a deployed definition was edited, or newtron's own
 code now produces different rows. `docs/newtron/spec-diff-design.md`
 describes designs for telling them apart; none is built.
 
+The third cause is the consequence of bad testing and should never happen
+in production. If it does, the drift check should prevent it from doing
+damage. It refuses every ordinary write on the affected devices. It does
+not stop a reconcile, which skips the check and delivers the new rows, and
+the refusal's own text says "reconcile first".
+
 **State today.** `Lock` runs the drift check only when the Node holds at
 least one intent record. It should run without that condition: a device
 whose `NEWTRON_INTENT` table was deleted holds no records, still carries
