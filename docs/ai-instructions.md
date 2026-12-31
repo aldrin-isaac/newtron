@@ -618,7 +618,8 @@ applies to it.
   reference documents (in newtron, `docs/DESIGN_PRINCIPLES_NEWTRON.md`), in
   HOWTOs, API references and CLAUDE.md. So is a note that the code does not yet
   follow a rule, and so are the steps a reference document gives for working
-  in today's code ("when adding an operation: …"). A requirement in one of these documents that cites a binding
+  in today's code ("when adding an operation: …"), with the limit the
+  reference paragraph below gives. A requirement in one of these documents that cites a binding
   document for what it says is that document's rule restated: act on the source.
   An architecture document that states its rules as traces through the code is
   the exception: there, what happens, in what order and through which entry
@@ -629,12 +630,16 @@ applies to it.
   between a rule and the code.
   In a reference document, what decides is the kind of difference, not the
   kind of sentence. When its text no longer matches the code, ask what moved
-  in the code. If only what things are called moved — a function, a constant,
-  a key or a file was renamed, and the system does what it did — the text is a
-  stale description and is corrected; so is a table of names that lacks an
-  entry, a step for working in the code, and a note on the state of the code
-  ("State today") that is out of date. If what the system does moved — what
-  happens, what is refused, in what order, with what values — the text is
+  in the code. If only what things are called in the code moved — a function,
+  a constant or a file was renamed, and the system does what it did — the text
+  is a stale description and is corrected; so is a table of names that lacks an
+  entry, and a name inside a step for working in the code. Two things need a
+  check first, and `docs/editing-guidelines.md` §11 gives it: a note on the
+  state of the code ("State today") that is no longer true, and a step that
+  the code's own operations do not follow. Neither is reworded to fit the
+  code on sight. If what the system does moved — what
+  happens, what is refused, in what order, to which rows, under which keys,
+  with what values — the text is
   treated as a rule and is not rewritten to fit the code, even where the same
   sentence also carries a code name. If you cannot tell which, it is the
   second. The difference is then handled like any other between a rule and the
@@ -740,7 +745,9 @@ briefs > memory**
     document's sentence about how the system behaves that no principles or
     architecture document states — when the directive is itself the change to
     what they describe. Those are brought up to date with the change
-    ("Rules and descriptions", above).
+    ("Rules and descriptions", above). For this purpose a step of a plan the
+    project owner approved counts as their directive, and so does a brief
+    that carries that step to a subagent.
   - *Writing it down.* A directive that overturns a rule is not finished until
     the document that holds the rule says the new thing, in the project owner's
     words. If they have not said how the document should read, ask. Otherwise
