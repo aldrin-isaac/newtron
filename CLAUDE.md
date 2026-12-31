@@ -6,6 +6,9 @@ Read these before making design decisions or writing code in unfamiliar areas:
 
 | Document | Path | Contents |
 |----------|------|----------|
+| Strategic points | `docs/strategic-points.md` | The twelve points that state what newtron is for; every principle names the point it serves |
+| Design principles | `docs/DESIGN_PRINCIPLES.md` | Every principle: the rule, its reasons and its limits |
+| newtron reference | `docs/DESIGN_PRINCIPLES_NEWTRON.md` | How newtron's code carries each principle out — packages, functions, tables, tests — and, under "State today", where the code does not yet do what the principle asks |
 | newtron HLD | `docs/newtron/hld.md` | Architecture, verification primitives, Redis interaction model |
 | newtron LLD | `docs/newtron/lld.md` | Type definitions, method signatures, package structure |
 | Device LLD | `docs/newtron/device-lld.md` | CONFIG_DB/APP_DB/ASIC_DB/STATE_DB layer, SSH tunneling, ChangeSets |
@@ -65,35 +68,70 @@ definition before applying the concept. If the intuitive reading and the
 precise definition conflict, the precise definition wins.
 
 **This file is a derivative, not the authority.** CLAUDE.md summarizes
-principles from authoritative documents (`docs/newtron/unified-pipeline-architecture.md`,
-`docs/DESIGN_PRINCIPLES_NEWTRON.md`, `docs/ai-instructions.md`). When providing
+principles from authoritative documents (`docs/DESIGN_PRINCIPLES.md`, which owns
+every principle; `docs/DESIGN_PRINCIPLES_NEWTRON.md`, which says how newtron's code
+carries each one out; `docs/newtron/unified-pipeline-architecture.md`;
+`docs/ai-instructions.md`). When providing
 architectural context to agents, always include the authoritative source — never
 paraphrase from CLAUDE.md into agent prompts. When CLAUDE.md and an authoritative
 document conflict, the authoritative document is correct and CLAUDE.md is stale.
 See `docs/ai-instructions.md` §20 for the full precedence hierarchy.
 
+**Two principles documents, two jobs.** `DESIGN_PRINCIPLES.md` states each
+principle. `DESIGN_PRINCIPLES_NEWTRON.md` (the *reference*) does not restate it; it
+names the code that carries it out. Where the two seem to differ on a rule,
+`DESIGN_PRINCIPLES.md` is right.
+
+**Section numbers.** The two documents share numbers up to §33 and differ after it.
+Each heading below names both. A bare `§N` in this file and in code comments is a
+section of the reference, and the first line of that section names the section of
+`DESIGN_PRINCIPLES.md` that holds the principle.
+
+**The code does not yet do everything the principles ask.** When code and a
+principle differ, read "State today" in the reference section first: the difference
+may be known and waiting for a decision.
+
+**Names.** *Intent specification* = the spec files. *Deployed intent* = the
+`NEWTRON_INTENT` records on a device. *Expected configuration* = what newtron
+computes a device should hold (the *projection* in code). *Actual configuration* =
+the device's CONFIG_DB.
+
 ## Device Is Source of Reality
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §1, §5, §19, §20 for the thesis, intent model,
-and reconstruction principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §1, §5, §19–§22. In newtron: the same sections of
+`DESIGN_PRINCIPLES_NEWTRON.md`.*
 
-In actuated mode, the device's own NEWTRON_INTENT records ARE the authoritative state.
-The projection is derived by replaying intents. External CONFIG_DB edits are drift.
+In actuated mode, the device's own NEWTRON_INTENT records are the authority for what
+is deployed. The projection is derived by replaying those records with the current
+specs. External CONFIG_DB edits are drift.
 
 Key implications:
-- **Intent DB is the decision substrate** for all operational logic (preconditions,
-  idempotency, queries). The projection exists solely for delivery and drift detection.
-- **Drift guard refuses writes** when device CONFIG_DB diverges from projection.
-- **Reconcile eliminates drift** — full (ReplaceAll) or delta (ApplyDrift).
-- **Intent records must be self-sufficient** for reverse operations — never re-resolve
-  specs at removal time.
+- **Preconditions and "already done" checks read the Node's own state** — its intent
+  records and its projection — never the device's CONFIG_DB.
+- **Drift guard refuses writes** when the device's owned tables diverge from the
+  projection.
+- **Reconcile removes drift** — delta (`ApplyDrift`, only the differences) or full
+  (`ConfigReload` + `ReplaceAll`). No promise is made that a reconcile is
+  non-disruptive.
+- **The network does not follow a spec change by itself.** A deployed definition is
+  not edited in place: the service is removed first, or a new definition is made and
+  interfaces moved to it. The exception is content that is content-hashed (§25).
+- **A record holds its own values and refers upward** for a value that comes from a
+  higher level (a definition, the node, the network). Looking upward is the general
+  rule. Cleanup is the one deliberate exception: a record also keeps a copy of the
+  higher-level values its opposite needs, as a safeguard, and a reverse operation
+  reads that copy, not the specs. The copy is not a second authority for the value.
+  (State today: the copy is rewritten on every rebuild, so it does not yet protect a
+  cleanup after a spec edit — reference §5.)
 - **InitDevice is the one exception** — reads actual CONFIG_DB before any intents exist.
-- **No brownfield.** newtron owns the full CONFIG_DB for any node it manages.
+- **No brownfield.** On a device it manages, newtron owns every table in the
+  ownership map below (for `PORT`, only the fields it sets).
 
 ## Intent Round-Trip Completeness
 
-*Principle: `DESIGN_PRINCIPLES_NEWTRON.md` §20 (On-Device Intent Is Sufficient for
-Reconstruction). Enforcement is machine-checked — this section says where.*
+*Principle: `DESIGN_PRINCIPLES.md` §20 (On-Device Intent, with the Specs,
+Reconstructs Expected State). In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §20.
+Enforcement is machine-checked — this section says where.*
 
 Every caller param that affects CONFIG_DB must survive the round-trip
 (writeIntent → IntentsToSteps → ReplayStep); values re-resolved from specs at
@@ -114,7 +152,7 @@ guard fails until you do, and a dropped param fails as a field-level diff.
 
 ## Platform Patching Principle
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §37 for the full principle and examples.*
+*Principle: `DESIGN_PRINCIPLES.md` §36. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §37.*
 
 **You MAY patch code that has a bug** — fix the broken behavior so it works as the
 community intended. **You may NOT reinvent a feature** differently from how the
@@ -124,7 +162,7 @@ community mechanism, it's reinvention.
 
 ## Single Owner Per Data Object
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §27 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §27. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §27.*
 
 Every data object that admits no multi-writer story has exactly one owner.
 A CONFIG_DB table is one kind of data object; spec files, lab runtime state,
@@ -132,24 +170,27 @@ and test-run state are others. Two writers operating against an implicit
 shared schema diverge silently the moment either evolves; the inconsistency
 surfaces later, somewhere unrelated.
 
-**CONFIG_DB tables — ownership map:**
+**CONFIG_DB tables — ownership map.** Each table is written by one feature, which
+is a pair of files in `pkg/newtron/network/node`: `<feature>_ops.go` holds the
+operations and `<feature>_config.go` holds the functions that build the entries.
 
 ```
-vlan_ops.go        → VLAN, VLAN_MEMBER, VLAN_INTERFACE, SAG_GLOBAL
-vrf_ops.go         → VRF, STATIC_ROUTE, BGP_GLOBALS_EVPN_RT
-bgp_ops.go         → BGP_GLOBALS, BGP_NEIGHBOR, BGP_NEIGHBOR_AF,
-                      BGP_GLOBALS_AF, ROUTE_REDISTRIBUTE, DEVICE_METADATA,
-                      BGP_PEER_GROUP, BGP_PEER_GROUP_AF
-evpn_ops.go        → VXLAN_TUNNEL, VXLAN_EVPN_NVO, VXLAN_TUNNEL_MAP,
-                      SUPPRESS_VLAN_NEIGH, BGP_EVPN_VNI
-acl_ops.go         → ACL_TABLE, ACL_RULE
-qos_ops.go         → PORT_QOS_MAP, QUEUE, DSCP_TO_TC_MAP, TC_TO_QUEUE_MAP,
-                      SCHEDULER, WRED_PROFILE  (contested — see below)
-interface_ops.go   → INTERFACE, PORTCHANNEL_INTERFACE
-baseline_ops.go    → LOOPBACK_INTERFACE
-portchannel_ops.go → PORTCHANNEL, PORTCHANNEL_MEMBER
-intent_ops.go      → NEWTRON_INTENT
-service_ops.go     → ROUTE_MAP, PREFIX_SET, COMMUNITY_SET
+vlan        → VLAN, VLAN_MEMBER, VLAN_INTERFACE, SAG_GLOBAL
+vrf         → VRF, STATIC_ROUTE, BGP_GLOBALS_EVPN_RT
+bgp         → BGP_GLOBALS, BGP_NEIGHBOR, BGP_NEIGHBOR_AF,
+              BGP_GLOBALS_AF, ROUTE_REDISTRIBUTE, DEVICE_METADATA,
+              BGP_PEER_GROUP, BGP_PEER_GROUP_AF
+evpn        → VXLAN_TUNNEL, VXLAN_EVPN_NVO, VXLAN_TUNNEL_MAP,
+              SUPPRESS_VLAN_NEIGH, BGP_EVPN_VNI
+acl         → ACL_TABLE, ACL_RULE
+qos         → PORT_QOS_MAP, QUEUE, DSCP_TO_TC_MAP, TC_TO_QUEUE_MAP,
+              SCHEDULER, WRED_PROFILE  (contested — see below)
+interface   → INTERFACE, PORTCHANNEL_INTERFACE, and the fields it sets on
+              PORT rows (the rows themselves are the platform's)
+baseline    → LOOPBACK_INTERFACE
+portchannel → PORTCHANNEL, PORTCHANNEL_MEMBER
+intent      → NEWTRON_INTENT  (intent_ops.go)
+service     → ROUTE_MAP, PREFIX_SET, COMMUNITY_SET
 ```
 
 **The six QoS tables have a second claimant.** `config qos reload` deletes and
@@ -160,7 +201,7 @@ Mechanism and consequences: `DESIGN_PRINCIPLES_NEWTRON.md` §27.
 
 **Cross-engine data objects:**
 
-- **Specs** (network.json, topology.json, platforms.json, nodes/*.json, zones/*.json) — newtron is the owner; consumers reach the data through `/newtron/v1/networks/...`. Opening the JSON files from another engine is the §27 violation.
+- **Specs** (network.json, topology.json, nodes/*.json, zones/*.json, and the platform definitions in `platforms/*.json`) — newtron is the owner; consumers reach the data through `/newtron/v1/networks/...`. Opening the JSON files from another engine is the §27 violation.
 - **Lab runtime state** (LabState, NodeState, LinkState) — newtlab is the owner; consumers reach the data through `/newtlab/v1/labs/...`. Reading `~/.newtlab/labs/<name>/state.json` from another engine is the §27 violation.
 - **Test run state** — newtrun is the owner; consumers call `/newtrun/v1/runs/...`.
 
@@ -168,15 +209,15 @@ When adding new state of any kind — new CONFIG_DB writes, new spec fields, new
 
 ## The Interface Is the Point of Service
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §6 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §6. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §6.*
 
 The interface is the point of service delivery, unit of lifecycle (apply/remove/refresh),
 unit of state (one binding or none), and unit of isolation. `ApplyService` lives on
-Interface, not Device. Interface delegates to Device for infrastructure.
+Interface, not Node. Interface delegates to Node for infrastructure.
 
 ## Respect Abstraction Boundaries
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §30 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §30. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §30.*
 
 When an abstraction exists (Interface, Node), callers MUST use it. Interface-scoped
 operations are methods on Interface. Config methods belong to the object they describe.
@@ -191,55 +232,87 @@ One pipeline: Intent → Replay → Render → [Deliver].
 
 ## Domain-Intent Naming
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §32 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §32. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §32.*
 
-Function names describe **domain intent**, not implementation. CONFIG_DB concepts
-("Entry", "Sub", "Config") belong in comments, not names. Examples: `bindVrf` not
-`interfaceBaseConfig`; `assignIpAddress` not `interfaceIPSubEntry`.
+Function names describe **domain intent**, not implementation. CONFIG_DB words
+("entry", "sub-entry") belong in comments, not names. The one suffix in use is
+`Config` on an entry builder: `createVlanConfig`, `assignIpAddressConfig`.
 
 ## Abstract Node — Same Code Path, Three States
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §1, §2 for the thesis and properties.
-See `docs/newtron/unified-pipeline-architecture.md` §8 for projection rebuild.*
+*Principle: `DESIGN_PRINCIPLES.md` §1, §2. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md`
+§1, §2. See `docs/newtron/unified-pipeline-architecture.md` §8 for projection rebuild.*
 
 The Node operates in three states — same code path, different initialization:
 
-- **Topology offline**: from topology.json, projection starts empty
-- **Topology online**: connected, projection from intent replay
-- **Actuated online**: intents from device's NEWTRON_INTENT, drift guard active
+- **Offline**: `NewAbstract` — empty projection, no device; intents come from the
+  steps in topology.json and the session's operations
+- **Connected**: as offline, plus `ConnectTransport`. This state exists for a build
+  or a rebuild, which replaces what the device held, so there is no drift to check
+- **Actuated**: `InitFromDeviceIntent` — intents from the device's NEWTRON_INTENT,
+  drift guard active
 
 Key implementation entry points:
-- `NewAbstract()` — empty projection, no actuatedIntent
+- `NewAbstract()` — empty projection, no device
 - `InitFromDeviceIntent()` — actuated mode from device NEWTRON_INTENT
-- `RebuildProjection(ctx)` — called in `execute()` before every operation
+- `RebuildProjection(ctx)` — runs at the start of every unit of work
+  (`NodeActor.rebuildNode`, called from `NodeActor.execute`)
 - `Execute(ctx, opts, fn)` — Lock/Unlock wrapper, dry-run via intent snapshot/restore
-- `Reconcile()` — full (ExportEntries + ReplaceAll) or delta (Drift + ApplyDrift)
+- `Reconcile()` — delta (`DiffConfigDB` + `ApplyDrift`) or full (`ConfigReload` +
+  `ReplaceAll`); it skips the drift guard, because removing drift is its purpose
 
 ## Separation of Concerns — File-Level Ownership
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §28 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §28, §29. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md`
+§28, §29.*
 
 A reader should guess where a feature is implemented by looking at file names.
-`topology.go` = orchestration (never inline CONFIG_DB keys). Each `*_ops.go` = sole
-table owner. Service application (`ApplyService` in `service_ops.go`) delegates
-to the owning `*_ops.go` files for the per-table entries it needs.
+A feature's operations are in `<feature>_ops.go`; its entry builders are plain
+functions in `<feature>_config.go` that take names and values, return entries, and
+do not read the Node. `pkg/newtron/network/topology.go` = build orchestration (never
+inline CONFIG_DB keys). Service application (`ApplyService` in `service_ops.go`)
+calls the owning feature's builders for the per-table entries it needs.
 
 ## Verb-First Naming
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §32 (includes §16 verb vocabulary).*
+*Principle: `DESIGN_PRINCIPLES.md` §16, §32. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md`
+§16, §32.*
 
-Action names MUST put the verb first: `createVlan` not `vlanCreate`. Verb vocabulary:
-create/delete/destroy/enable/disable/bind/unbind/assign/unassign/update/generate.
-Noun-only names are reserved for types, constructors, and key helpers.
+Action names MUST put the verb first: `createVlan` not `vlanCreate`. Operation verbs
+and their opposites: create/delete, add/remove, bind/unbind, apply/remove,
+configure/unconfigure, set/clear; `setup-` (the baseline) and `update-` (an in-place
+change) have no opposite of their own. Internal helpers add destroy, enable, disable,
+assign, unassign, generate and ensure. `create…` writes a record or row and has a
+nameable reverse; `ensure…` guarantees a mode or state and writes no record.
+Noun-only names are reserved for types, constructors, key helpers, predicates and
+plain accessors.
 
 ## Operational Symmetry
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §15 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §15. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §15.*
 
 Every forward action MUST have a reverse. Forward + reverse added in the same commit.
-Reverse operations must be **reference-aware** — scan for remaining consumers before
-deleting shared resources. Baseline operations (`setup-*`, `set-*`) are the sole
-exception: their collective reverse is Reconcile.
+The opposite of each operation is named in one place, `Inverse` in its `OpSpec`
+(`op_registry.go`). The device baseline (`setup-device`) is the sole exception: it has
+no opposite of its own, and the device is rebuilt as a whole. All change moves
+forward — going back is running opposites, never restoring a saved configuration.
+
+What a removal takes with it:
+
+- **A shared object lives as long as it has users** — created with the first, removed
+  with the last. Reverse operations check for remaining users before deleting one.
+- **A primitive removed on its own removes only itself.** Removing a port's VLAN
+  membership leaves the VLAN.
+- **A service is a small orchestration of primitives, and cleanup is part of it.**
+  Anything that falls into a service's context is acted on by the service's cleanup,
+  whether or not it existed before the service was applied. There is no marker for
+  who made it. A service is not taken apart piece by piece.
+- **Refuse, naming the dependents.** When the last service using a thing is removed
+  and something an operator attached to that thing by a primitive remains — a member
+  port on its VLAN, a static route in its VRF, a BGP peer on its address — the
+  removal is refused and the refusal names what remains. (State today: the VLAN and
+  IRB-gateway cases leave the thing standing instead — reference §24.) Removing
+  dependents by force is not designed yet; do not add it.
 
 Forward/reverse is one of three symmetry axes §15 covers ("Symmetry is an axis, not
 a direction"): every write also needs a matching read (a dimension or field on a
@@ -249,17 +322,20 @@ loader would reject, from one shared validator).
 
 ## Public API Boundary Design
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §33 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §33. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §33.*
 
 `pkg/newtron/` is the public API; `network/`, `network/node/`, `device/sonic/` are
-internal. All external consumers import only `pkg/newtron/`. Public types use domain
+internal. All external consumers import only `pkg/newtron/`. The CLI, newtrun,
+newtlab and newtcon all reach newtron through the same interface, the HTTP API
+(`pkg/newtron/client`). (State today: ten files import internal packages — listed in
+reference §33.) Public types use domain
 vocabulary; operations accept names (strings), API resolves specs internally. When
 adding new API surface: define public type in `types.go`, add method to the
 appropriate wrapper, convert internal types at the boundary.
 
 ## Redis-First Interaction Principle
 
-*Principle: `DESIGN_PRINCIPLES_NEWTRON.md` §4. This section adds the tagging procedure.*
+*Principle: `DESIGN_PRINCIPLES.md` §4. This section adds the tagging procedure.*
 
 All device interaction MUST go through SONiC Redis databases. When CLI/SSH is
 unavoidable, tag the call site:
@@ -278,8 +354,8 @@ Redis path if available, tag the CLI path if not.
 
 ## CONFIG_DB Replace Semantics — Teardown vs In-Place
 
-*Principle: `DESIGN_PRINCIPLES_NEWTRON.md` §48 (In-Place Update Is Delivered In
-Place). This section adds the mechanics.*
+*Principle: `DESIGN_PRINCIPLES.md` §43 (In-Place Update Is Delivered In Place). In
+newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §48. This section adds the mechanics.*
 
 A CONFIG_DB row-replace is one of two **opposite intents**, and the delivery
 must match the intent (§48) — a SONiC daemon re-reads the key on each keyspace
@@ -318,8 +394,8 @@ state is torn down.
 
 ## CONFIG_DB Schema Validation (YANG-Derived)
 
-*Principle: `DESIGN_PRINCIPLES_NEWTRON.md` §13. This section adds the YANG workflow
-and hydrator completeness rule.*
+*Principle: `DESIGN_PRINCIPLES.md` §13. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §13.
+This section adds the YANG workflow and hydrator completeness rule.*
 
 Schema is fail-closed — unknown tables/fields are errors. YANG is the authority for
 value constraints. When adding a new CONFIG_DB table or field:
@@ -342,8 +418,13 @@ modify does not, and `render` merges it against the current row first — see §
 
 ## CONFIG_DB Write Ordering and Daemon Settling
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §18 for the full principle, dependency chains,
-and the RCA-037 narrative.*
+*Principle: `DESIGN_PRINCIPLES.md` §18. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §18,
+with the dependency chains.*
+
+Which orderings matter is not settled once: there is no dependency solver, the order
+is written by hand in each primitive, and each case where SONiC needs a particular
+order is learned on a real device, honoured, and recorded as an RCA. The set grows as
+SONiC changes.
 
 Config functions return entries in dependency order (parents before children). Reverse
 operations delete in opposite order. Never use `time.Sleep` between writes — within one
@@ -354,22 +435,22 @@ documented as RCAs.
 
 ## Unified Naming Convention for CONFIG_DB Keys
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §36 for rationale.*
+*Principle: `DESIGN_PRINCIPLES.md` §35. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §36.*
 
 ALL UPPERCASE, `[A-Z0-9_]` only. Hyphens → underscores. No redundant kind in key
 (table name carries it). Numeric IDs concatenated: `VNI1001`, `VLAN100`.
 
 ## Normalize at the Boundary
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §36 for rationale.*
+*Principle: `DESIGN_PRINCIPLES.md` §35. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §36.*
 
 Names normalized **once, at spec load time**. After loading, all map keys, cross-references,
 and CONFIG_DB key names are canonical. Operations code never calls `NormalizeName()`.
 
 ## Definition Is Network-Scoped; Execution Is Device-Scoped
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §7 for the full principle, including the
-network-floor invariant for scoped writes.*
+*Principle: `DESIGN_PRINCIPLES.md` §7. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §7,
+including the network-floor invariant for scoped writes.*
 
 Specs exist at the network level, independent of any device. A node's view of its
 specs (`Network.ResolveNodeSpecs`) is resolved at the start of every operation
@@ -391,16 +472,33 @@ in the schema (`scope` enum + scope-conditional `scope_instance` ref).
 
 ## Policy vs Infrastructure — Shared Object Lifecycles
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §24, §25 for the full principle and content-hashed
-naming mechanism.*
+*Principle: `DESIGN_PRINCIPLES.md` §24, §25. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md`
+§24, §25.*
 
-Policy objects (ACL_TABLE, ROUTE_MAP, PREFIX_SET, COMMUNITY_SET) are created on first
-reference and deleted when the last consumer is removed. Content-hashed naming: 8-char
-SHA256 of generated fields in the key name. Dependent objects use bottom-up Merkle hashing.
+Shared objects are created with the first user and removed with the last; who still
+uses one is worked out from the intent records each time, and no count is stored.
+
+Content-hashed naming is the pattern for a shared definition that changes while
+services using it are deployed. The object's name ends in eight hex characters of a
+SHA-256 over the fields written, so a changed definition renders a new object beside
+the old one, and deployed services keep theirs until refreshed. Objects that refer to
+each other are hashed bottom up.
+
+- **Where it applies:** a service's filter (`ACL_TABLE`, `ACL_RULE`). Route policy
+  (`ROUTE_MAP`, `PREFIX_SET`, `COMMUNITY_SET`) uses the same naming, but how a
+  route-policy change is rolled out is not settled.
+- **QoS is not content-hashed.** A deployed QoS policy follows the general rule: it
+  is not edited while deployed.
+- **Content is not membership.** The rules of a content-hashed ACL are its content
+  and are part of its hash. The members of a port channel or a VLAN are separate
+  records with their own operations. Do not treat one as the other, and do not build
+  a second way of realizing what a content-hashed object already does.
+- **State today:** five known differences from the principle are listed in reference
+  §25, including that deployed objects do not yet stay as deployed after a spec edit.
 
 ## BGP Peer Groups — Native Sharing Mechanism
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §26 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §26. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §26.*
 
 Service BGP neighbors reference a `BGP_PEER_GROUP` named after the service. Peer groups
 are created on first `ApplyService` and deleted with the last consumer. Topology-level
@@ -494,12 +592,14 @@ fetched on demand — no install step. It is not in CI; run it before a review.
 
 ## Model Routing
 
-Use the primary model (Opus) for:
+Use the latest Fable model (today Fable 5.2, `claude-fable-5-2`) for thinking,
+planning and research:
 - Architectural decisions, audits, and planning
 - Determining what to change and why
 - Code review and correctness reasoning
 
-Dispatch subagents with `model: "sonnet"` for:
+Dispatch subagents on the latest Opus model (`model: "opus"`, today Opus 5.6) for
+mechanical work:
 - Applying known edits across files (renames, import path updates, deletions)
 - Running build/test/commit cycles
 - Grep/read research tasks with clear search criteria
@@ -507,11 +607,17 @@ Dispatch subagents with `model: "sonnet"` for:
 
 ## Greenfield — No Backwards Compatibility
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §40, §41 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §38, §39. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md`
+§40, §41.*
 
-No compatibility shims, no API versioning, no deprecated aliases. Delete, don't
-deprecate. Exception: multi-SONiC-release support is multi-platform, not backwards
-compatibility (§41).
+No compatibility shims, no deprecated aliases. Delete, don't deprecate. Exception:
+multi-SONiC-release support is multi-platform, not backwards compatibility (§41).
+
+**The HTTP API.** Routes carry a version segment (`/newtron/v1/`, `/newtlab/v1/`,
+`/newtrun/v1/`) as a provision for the future. There is one version of each today
+and no rule on versioning; newtron and newtcon change together. Do not design API
+versioning: how the API should evolve is to be taken up once there is a
+production-worthy core implementation of newtron.
 
 ## Regression Prevention
 
@@ -525,6 +631,18 @@ Before making any change to `service_ops.go`, `*_ops.go`, or any shared code pat
    working features are at risk and how they are protected
 
 Tracking what was working (update this as test suites are validated):
+
+**Principles repair 2026-12-30 (docs only, no code change, no suite run)**: the
+entries below record what the code did when each sweep ran. They are not the rule.
+Three rulings made in this repair differ from behaviour recorded below, and the code
+has not been changed to match: (1) an irb service's removal should follow the same
+last-user check as a bridged service's — the "irb leaves its own VLAN/L2VNI standing"
+exception in the 2026-07-16 entry is no longer intended; (2) removing the last
+service while something an operator attached by a primitive still depends on what
+the service created is refused, naming the dependents; (3) a primitive removed on
+its own removes only itself. The "no provenance flag" decision in the 2026-07-16
+entry stands. Each difference is listed under "State today" in
+`DESIGN_PRINCIPLES_NEWTRON.md` §24.
 
 **Full-sweep 2026-12-11 (typed refusals + registry-owned reverse, #538/#537, branch fix/typed-refusals-and-reverse-op)**:
 all 13 suites, both platforms, cold deploys for every lab-backed suite, each lab destroyed as
@@ -837,7 +955,7 @@ the first attempt. Five suites got their first ledger record in this sweep
 
 ## Feature Implementation Protocol (SONiC CONFIG_DB)
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §38 for the full principle and rationale.*
+*Principle: `DESIGN_PRINCIPLES.md` §37. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §38.*
 
 Before writing CONFIG_DB entries for a SONiC feature: (1) find the SONiC CLI path and
 read its source, (2) configure via CLI on a real device and capture CONFIG_DB ground
@@ -847,12 +965,12 @@ in the same order, (5) create a targeted newtrun suite before composite integrat
 
 ## Model Escalation
 
-If using Claude Sonnet and no resolution is reached within 15 minutes, switch to
-Claude Opus 4.6 (model ID: `claude-opus-4-6`) for architectural decisions and debugging.
+If mechanical work on Opus reaches no resolution within 15 minutes, hand it to the
+latest Fable model for architectural decisions and debugging.
 
 ## Testing Protocol
 
-*See `DESIGN_PRINCIPLES_NEWTRON.md` §42 for the full principle.*
+*Principle: `DESIGN_PRINCIPLES.md` §40. In newtron: `DESIGN_PRINCIPLES_NEWTRON.md` §42.*
 
 Always start on a freshly deployed topology. Polling checks must not pass vacuously
 (zero items = keep polling). Test timeouts must account for CONFIG_DB entry count.
@@ -882,4 +1000,4 @@ TODO. See `docs/ai-instructions.md` §20.
 ## User Preferences
 
 - Never compact away the last 5 prompts and responses during context compression.
-- When agents are running, include a status line in each response showing count, model (opus/sonnet), and status. Example: **Agents: 2 running** (1 opus, 1 sonnet) / 3 completed. Omit when no agents are active.
+- When agents are running, include a status line in each response showing count, model (fable/opus), and status. Example: **Agents: 2 running** (1 fable, 1 opus) / 3 completed. Omit when no agents are active.

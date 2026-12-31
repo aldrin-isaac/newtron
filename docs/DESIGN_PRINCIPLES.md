@@ -1,5 +1,12 @@
 # Automation Design Principles for Open Networks
 
+**Who this is for.** These principles are written primarily for coding agents
+that develop and extend the system. They say what the implementation must
+satisfy, so that work on the code does not go off the rails by doing something
+the principles do not permit. What the system is for is stated in
+[`strategic-points.md`](strategic-points.md); each principle below names the
+strategic point or rule it serves, or says that it serves none.
+
 Networks have been automated for decades, and the automation keeps
 failing in the same way. Not catastrophically — erosively. Template
 engines push configs that may or may not match what the device actually
@@ -26,14 +33,14 @@ during an outage.
 
 These are principles for building something different: the software
 behind a software-driven network. Not scripts that push configs to
-switches, but software that embodies how the network should be built,
+switches, but software that embodies how each piece of the network's configuration is built,
 ensures each device is programmed correctly, tracks what has been done,
-and can show, entry by entry and at any time, where the device
+and can show, entry by entry and when asked, where the device
 agrees with intent and where it does not.
 
 The platform is SONiC — the open-source network operating system that
 runs on white-box switches from dozens of vendors. SONiC is unusual:
-its entire device configuration lives in a Redis database called
+its device configuration lives in a Redis database called
 CONFIG_DB. Every VLAN, every BGP session, every interface binding is a
 Redis hash. SONiC daemons subscribe to keyspace notifications on these
 hashes and program the forwarding ASIC in response. To configure a
@@ -50,11 +57,10 @@ rather than in an external store.
 
 The solution has two parts, and both are about memory.
 
-First: the system keeps no notes. Nothing between the spec and the
-device is ever stored. What a device should look like is computed
+First: the system keeps no stored copy of what a device should look
+like. That expectation is computed
 fresh before every operation and thrown away after — one piece of
-code doing the computing either way. Built from spec files, it is the
-expected state of a device that doesn't exist yet; built from the
+code doing the computing either way. Built from spec files, it is the expected state of a device that doesn't exist yet, or of one being built or rebuilt; built from the
 records on a live device, it is the expected state of one that does.
 The Node is that one piece of code — same type, same methods, same
 preconditions, same validation, whichever end it starts from. A
@@ -64,32 +70,42 @@ delivery guarantees, offline provisioning, drift detection, and crash
 recovery follow as structural consequences rather than independent
 features.
 
-Second: the one record that has to be durable — what was actually
-applied, and why — lives on the device itself. Every operation puts
+Second: the one record that has to be durable — the intent that was
+deployed, and why — lives on the device itself. Every operation puts
 its intent record and the configuration it produces in a single change
 set, delivered to one database on the device it configured, and the
 record is written first — so configuration never lands without the
 receipt that explains it. There is no store in the middle for the
 record to drift away into: no state file about the device, just the
-device, carrying its own receipt.
+device, carrying its own receipt. Deployed intent is stored in the
+network, where it is authoritative. (A topology file that lists the
+steps to build a device is a build input offered to orchestrators; it is
+not a record of what a running device has deployed.)
 
-That leaves two durable things in the world: the spec — what you
+That leaves two authorities: the spec — what you
 want — and the device — what is, plus the receipt for what was done.
-Everything in between is recomputed on demand, and the loop between
-the two ends runs on every operation, not on a schedule: rebuild the
+What a device should look like is recomputed on demand, and the loop between
+the two ends runs on every operation on a device whose records the system
+has loaded, not on a schedule: rebuild the
 expected state by replaying the receipts through the current specs,
-read the device, compare. The guard stops on any divergence between the
-two — and today it cannot tell you which of two kinds you have. The
+read the device, compare. The guard stops on a divergence it can see between the
+two (§5 gives its limits) — and today it cannot tell you which of two kinds you have. The
 device may have moved on its own: a daemon that ignored a write, a
 by-hand fix at 3am, a crash between write and confirm, a bug in this
 system's own code. Or the intent moved: an operator edited a spec, so
 the rebuilt expectation no longer matches a device still faithfully at
 its last-applied state — and the guard freezes writes to every device
-using that spec until each is reconciled. Both surface as drift, and the
+using that spec until the device and the expectation agree again: the
+spec is put back, or, where the edit was to content that is meant to
+change (§25), the device is reconciled. Both surface as drift, and the
 guard blocks on both — it cannot tell them apart, so editing a spec
-freezes writes as though someone had edited the device (§21). Either way
-the guard will not write onto a device that no longer matches the current
-expectation. What's on the device stays put, the mismatch is listed
+freezes writes as though someone had edited the device (§21). Resisting
+on both is intended, with one exception. A deployed spec is not meant to
+be edited, apart from the content of content-hashed objects, which is
+meant to change while services stay deployed (§25); today the guard
+resists on that content too. Either way
+the guard will not write onto a device it can see no longer matches the
+current expectation. What's on the device stays put, the mismatch is listed
 entry by entry, and a person decides what happens next — because sometimes the 3am fix was
 right, and software that silently overwrites it is making the night
 worse. If intent and reality are supposed to agree, you don't keep
@@ -100,11 +116,19 @@ SONiC's daemons turn database entries into kernel and ASIC state, and
 they can fail with the database in perfect shape — a race between two
 daemons, a fifteen-character kernel limit that quietly killed a
 dataplane while every check said green. Both are in this document
-because both happened. Below CONFIG_DB the system watches and tests;
-it doesn't prove.
+because both happened. Below CONFIG_DB the system observes;
+it doesn't prove. Testing whether traffic flows is the work of a testing
+workflow before deployment and of an orchestrator after it.
+
+**How to read the practice lines.** A section labelled as an established practice
+opens by naming that practice. The name is there to say the idea is not original and
+where its reasoning can be found. It does not widen the section. The system's goals are
+often narrower than the practice, and each line says how, after the words "Narrower
+here". Where the named practice would have you build more than the section and its
+strategic point ask for, do not build it.
 
 This document is in two parts. **Part 1 — The Architecture** presents
-the principles that define the system: the Node thesis, the domain
+the principles that define the system: the Node, the domain
 model, the delivery contract, intent tracking, and shared object
 lifecycles. These are the ideas that make software-driven networking
 possible on SONiC. **Part 2 — The Discipline** presents the
@@ -116,8 +140,7 @@ Not all principles carry the same weight. Some are convictions — ways
 of thinking about the Node, device reality, isolation, and platform
 relationships that shape the architecture from the ground up. Others
 are established engineering practices that the system subscribes to
-and enforces rigorously. A few are style preferences where reasonable
-alternatives exist. The summary table at the end marks which is which.
+and enforces rigorously. One is a style preference where reasonable alternatives exist. The summary table at the end marks which is which.
 
 This document also has an applied twin. `DESIGN_PRINCIPLES_NEWTRON.md`
 takes each concept here and applies it in newtron's terms — SONiC
@@ -140,20 +163,25 @@ living with the consequences of getting it wrong first.
 
 ---
 
-# I. The Thesis
+# I. The Central Mechanism
 
-Three principles define what the system is and what it promises.
-Everything else in this document follows from them.
+Three principles describe the mechanism at the centre of the system: one
+code path that computes what a device should look like. They are not the
+source of everything else. What the system is for is stated in the
+strategic points, and each principle in this document says which of
+them it serves, where it serves one.
 
 ## 1. The Node — Intent and Reality in One Object
+
+*Serves strategic point 6 (build and change are two sides of one coin) and strategic point 7 (the network does not follow a specification change by itself).*
 
 Erosion begins wherever a tool keeps notes about a device — a stored
 model, maintained by its own code path, that must stay synchronized
 with the machine forever. The Node — a software object that
 represents a device, not the device itself — is how this system keeps
-no notes. It is the single representation of expected state, computed
+no stored model of the device. It is the single representation of expected state, computed
 fresh each time it is needed, by one code path that runs from either
-end: from spec files for a device that does not exist yet, or from
+end: from spec files for a device that does not exist yet or is being built, or from
 the intent records a live device carries.
 
 The Node operates in three states — same code path, different
@@ -168,16 +196,21 @@ initialization:
 - **Connected**: The Node is connected to a device but not yet
   actuated. The projection is still built from intent replay, not
   loaded from Redis. Operations write intents and render them into
-  the projection. Used to apply operations and deliver them. Its
-  intents originate from specs and this session's operations; the
-  device's own intent records are not read — reading them is what
-  actuation means.
+  the projection. This state exists for a build or a rebuild: the topology file's
+  steps are applied — the same computation an offline Node performs with no
+  device attached — and the result is delivered to the device as a whole.
+  Its intents originate from the topology file and this session's
+  operations; the device's own intent records are not read — reading them
+  is what actuation means. There is no drift check here because there is
+  no drift to find: a build is t0, or a disruptive reset back to it, and
+  what the device held before is replaced. A change to a running device
+  goes through the actuated state.
 
 - **Actuated**: The Node is connected and actuated — intents loaded
   from the device's own intent records. The projection is
   rebuilt by replaying those intents via the same code path. The
-  drift guard is active: it refuses writes when device CONFIG_DB
-  diverges from the projection.
+  drift guard is active: it refuses writes when it sees that device
+  CONFIG_DB diverges from the projection.
 
 Same type, same methods, same preconditions. The topology provisioner
 creates an offline Node and calls the same methods the automation CLI uses
@@ -188,13 +221,13 @@ n = NewNode(specs, name, profile, resolved)
 n.RegisterPort("Ethernet0", {"admin_status": "up"})
 n.SetupDevice(setupOpts)              // metadata + loopback + BGP + VTEP
 iface = n.GetInterface("Ethernet0")
-iface.ApplyService("transit", opts)   // VTEP precondition passes
+iface.ApplyService("transit", opts)   // preconditions pass against the projection
 entries = n.ExportEntries()            // projection IS the accumulated state
 ```
 
 The projection is not a mock — it is what makes the code path
 genuinely identical. Without it, preconditions would have nothing to
-check in offline mode. Applying a service needs to verify the VTEP
+check in offline mode. Applying an overlay service needs to verify the VTEP
 exists. Binding an interface to a VRF needs to verify the VRF was
 created. The options without a projection are to skip the checks —
 breaking the one-code-path guarantee — or to maintain a separate
@@ -209,17 +242,17 @@ operation's output visible to subsequent preconditions:
 - Create the VRF "CUSTOMER" — projection now has `VRF|CUSTOMER`
 - Bind an interface to "CUSTOMER" — precondition `VRFExists` passes
 - Configure the VXLAN tunnel endpoint — projection now has `VXLAN_TUNNEL`
-- Apply a service on the interface — precondition `VTEPConfigured` passes
+- Apply an overlay service on the interface — precondition `VTEPConfigured` passes
 
-An offline Node with all intents actuated IS a connected Node's expected
-state. An actuated Node's projection — rebuilt from the device's intent
-records — IS what an offline Node would produce from the same specs and
-profile. The three states are not analogous — they are literally the
-same computation, differing only in where the intents come from and
-where the projection goes.
+An offline Node with all its intents applied IS a connected Node's expected state. An actuated Node's projection — rebuilt from the device's intent
+records — IS what an offline Node would produce from the same intents, specs and
+profile (with the one intended exception of a content-hashed object that is
+still in use, §20). The three states are not analogous — they are literally the same
+computation, differing in where the intents come from and where the
+projection goes, and in the drift guard, which runs only in actuated mode.
 
-This is the thesis. Delivery guarantees, offline provisioning, drift
-detection, intent recording — all follow from a system where intent and
+This is the central mechanism. Delivery guarantees, offline provisioning
+and drift detection follow from a system where intent and
 reality share a type, a code path, and a set of invariants.
 
 ### Provisioning vs operations
@@ -231,37 +264,39 @@ Day-0 — deploying hardware, imaging the OS, wiring the topology — is
 outside the system's scope (a separate lab or
 infrastructure tool handles it). The system's world begins at Day-1.
 
-**Provisioning** — Day-1, build provisioning — is the one operation
-where intent replaces reality entirely. An offline Node builds the
+**Provisioning** — Day-1, build provisioning — is an operation
+where intent replaces what the device holds in the tables the system owns. An offline Node builds the
 complete desired state — every VLAN, every VRF,
 every BGP session, every service binding — by running the same methods
 in the same order that an operator would run interactively. The
 projection is exported as CONFIG_DB entries and delivered by reconcile
-— overwriting whatever the device had before. This is the
-only path where the system asserts authority over device state.
+— replacing what the device had there. Reconcile is
+how the system asserts authority over device state; provisioning is its
+first use, and a rebuild of a device is another.
 
 **Operations** — Day-2 in industry parlance — are mutations against
 the projection. Before every operation, the projection is re-derived
 from the latest intents — ensuring each operation sees
-fresh, authoritative state. Preconditions check the projection, not raw
-device CONFIG_DB. In actuated mode, the drift guard also fires: if
-device CONFIG_DB diverges from the projection, the operation is refused
-until the operator reconciles. Drift detection (§21) answers the
-divergence question when asked; reconcile delivers the projection
-to fix it.
+fresh, authoritative state. Preconditions check the Node's own state — its intent records and its
+projection — not raw device CONFIG_DB. In actuated mode, the drift guard also fires: if
+the guard sees that device CONFIG_DB diverges from the projection, the
+operation is refused until the divergence is resolved (§21). Drift detection (§21) answers the
+divergence question when asked, and §21 gives the way back for each form
+of divergence.
 
 The same methods run in both cases. The same preconditions fire. The
-same schema validation catches invalid entries. Only initialization and
-output differ: offline Nodes start empty and build up the projection for
+same schema validation catches invalid entries. Initialization and output differ (and the drift guard runs only in actuated mode): offline Nodes start empty and build up the projection for
 later export; actuated Nodes replay the device's intent records to rebuild
 the projection and apply changes through it. This is not a convenience — it is the guarantee. A feature
 added to one mode is immediately available in the other, because there
-is no other. A bug fixed in one mode is fixed in both, because there
-is only one code path to fix.
+is no other. A bug fixed in one mode is fixed in both, because the
+operations are the same code.
 
 ---
 
 ## 2. Three Properties of One Code Path
+
+*Serves strategic point 6 (build and change are two sides of one coin).*
 
 The one-code-path design produces three structural properties that
 would otherwise need to be built and maintained as independent features
@@ -271,7 +306,7 @@ drift.
 **1. Delivery guarantees.** Because preview and execution share the
 same code path, the ChangeSet that previews an operation IS the
 ChangeSet that executes it — same object, not a copy, not a
-re-derivation. Preview and execution cannot diverge because there is
+re-derivation. Within one request, preview and execution cannot diverge because there is
 nothing to diverge. (See §11 for the ChangeSet mechanism.)
 
 **2. Offline provisioning.** The offline Node computes without writing
@@ -287,21 +322,20 @@ validated by the same preconditions. (See §12.)
 **3. Drift detection.** Comparing what a device should look like against
 what it does look like normally requires a separate "expected state"
 representation — a desired-state store, a state file, a journal of
-applied operations. With this architecture, the expected state IS an
-offline Node initialized from the device's specs, profile, and intent
+applied operations. With this architecture, the expected state IS a
+Node rebuilt from the device's specs, profile, and intent
 records. Rebuild the projection via intent replay, read the actual device
 CONFIG_DB, compare the two, and the diff is the drift. No
 journal, no state file, no reconciliation engine — the expected state
 is computed from the same code path that would produce it on a real
-device. If the code path is correct for deployment, it is correct for
-drift detection, because it is the same code path. (See §21.)
+device. If the code path is correct for deployment, it is correct for drift detection, because it is the same code path (content-hashed objects are the one intended exception, not yet implemented, §20). (See §21.)
 
 These three properties reinforce each other. Delivery guarantees mean
-that what was previewed is what was applied — so drift detection can
-trust the expected state. Offline provisioning uses the same code path
-as reconstruction — so drift detection is exactly as precise as
-deployment. And drift detection closes the loop — the consequences of
-any divergence between intent and reality are immediately visible,
+that, within one request, what was previewed is what was written — so drift
+detection can trust the expected state. Offline provisioning uses the same code path
+as reconstruction — so drift detection computes its expectation with the same code as
+deployment. And drift detection closes the loop — a divergence the system can see between intent and reality becomes
+visible at the next operation or when asked,
 whether that divergence came from a failed apply, an external edit, or
 a daemon that rewrote a table.
 
@@ -313,6 +347,10 @@ and cannot lose one without losing the architecture.
 ---
 
 ## 3. The Enforcement Contract
+
+*Serves strategic point 3 (the promise).*
+
+*Established practice, applied: handling cross-cutting concerns once, in a pipeline* — a concern every operation shares is implemented in one place that every operation passes through. That is the broader practice; the section is its application to validation, ordered application and verification. **Narrower here:** only validation, ordered application and verification are supplied once; a primitive's opposite, its schema entry and the order of its own entries are still written with the primitive.
 
 Every capability a system learns is new surface area for failure. A
 tool that manages VLANs can break in one way. Add BGP, and it can break
@@ -333,18 +371,23 @@ not of each feature that passes through it. The Node's operation method
 is where the pipeline lives — preconditions, schema validation,
 ChangeSet production, projection update, intent recording. Every mutating
 operation flows through this pipeline. The one-code-path design (§1) is
-what makes this possible: because all three states share the same pipeline, a guarantee proven
-in one state holds in all. The
+what makes this possible: because all three states share the same pipeline, what is proven about the computation in one state holds in all (verification
+of a write applies only where there is a device to write to). The
 pipeline is not an aspiration documented above the code — it is the
 code.
 
 Concretely, the pipeline enforces four guarantees — schema validation,
 ordered application, post-write verification, and symmetric reversal —
 for every mutating operation, regardless of which primitive produced
-it. §10 explains why each guarantee matters. §11–§18 describe the
-machinery that implements them. The point here is structural: every
-guarantee is a property of the pipeline, not of any specific primitive.
-When a new primitive is added, it inherits them automatically. When an
+it (the device baseline has no opposite of its own, §15). §10 explains why each guarantee matters. §11–§18 describe the
+machinery that implements them. The point here is structural: validation,
+ordered application and verification are properties of the pipeline, not of
+any specific primitive (the primitive supplies its entries in dependency
+order, §18; the pipeline applies them in that order), and the pipeline requires each primitive to bring its
+opposite.
+When a new primitive is added, it inherits validation, ordered application and
+verification from the pipeline; its opposite, its schema entry and the
+order of its own entries are written with it (§13, §15, §18). When an
 existing primitive changes, they remain. The primitives are the
 variable; the delivery contract is the invariant.
 
@@ -369,6 +412,8 @@ scope boundaries that keep each component's failure domain contained.
 
 ## 4. SONiC Is a Database — Treat It as One
 
+*Serves strategic point 10 (database only).*
+
 Every layer of indirection between a tool and the system it manages is
 a layer where information is lost. Device CLI output is a rendered view — it
 shows what the developer chose to show, formatted how they chose to
@@ -379,11 +424,11 @@ SONiC's architecture is a set of Redis databases — CONFIG_DB (desired
 state), APP_DB (computed routes from FRR), ASIC_DB (SAI forwarding
 objects), STATE_DB (operational telemetry) — with daemons that react to
 table changes. This is not an implementation detail; it is the
-architecture. The databases are the source of truth for what the device
-is doing. The daemons are reactive processors that transform one
+architecture. The databases are how the device's own programs are told what to do and
+report what they did. The daemons are reactive processors that transform one
 database's state into another's.
 
-The system interacts with SONiC exclusively through Redis — because
+The system interacts with SONiC through Redis — because
 Redis *is* the data, not a description of it. CONFIG_DB writes
 go through a native Redis client over an SSH-tunneled connection —
 not through SONiC's `config` CLI commands. Route verification reads
@@ -403,16 +448,18 @@ in CONFIG_DB is the configuration, not a description of it.
 
 When Redis cannot express an operation (persisting config to disk,
 restarting daemons, reading platform files), device shell commands are used as
-documented exceptions — each tagged in source as a CLI workaround with
-a note on what upstream change would eliminate it. The goal is to
+documented exceptions — the temporary ones each tagged in source as a CLI
+workaround with a note on what upstream change would eliminate it. The goal is to
 reduce these over time, not normalize them. Every shell call in the
-codebase is either an inherent exception (the operation requires the
-filesystem) or a temporary workaround (Redis could provide this but
+codebase is either an inherent exception (the operation is not configuration
+and has no database form) or a temporary workaround (Redis could provide this but
 doesn't yet). There is no third category.
 
 ---
 
 ## 5. Specs Are Intent; The Intent DB Is Authority
+
+*Serves strategic point 1 (what newtron is) and strategic point 7 (the network does not follow a specification change by itself).*
 
 Terraform owns its state file. Kubernetes owns its etcd. They can be
 reconcilers because they are the sole writer — if state drifts, it
@@ -422,8 +469,8 @@ architecture for any system that writes device state is a single owner.
 The system IS that owner. It writes intent records to CONFIG_DB
 alongside the entries those intents describe. The intent DB is the
 primary state — the projection (expected CONFIG_DB) is derived from it.
-External CONFIG_DB edits are drift, detected by the drift guard and
-refused until the operator reconciles. Detection is scoped to the
+External CONFIG_DB edits are drift, detected by the drift guard, which
+refuses the system's own further writes until the divergence is resolved. Detection is scoped to the
 tables the system writes: it compares its projection against those,
 does not police tables it never authors, and — because the field check
 is a subset — does not today catch an unexpected extra field added to
@@ -441,8 +488,8 @@ The paired framing that follows from this governs every operation:
 They are the vocabulary of the network — "a service called transit
 has eBGP peering with an ingress filter" — describing *how* each
 primitive should behave, not *where* it should be applied. Which
-interface gets which service is the operator's decision, made at
-apply time via the automation CLI or HTTP API. Specs can live in
+interface gets which service is the operator's decision, made when a
+service is applied, or written beforehand as a step in the topology file. Specs can live in
 version-controlled JSON files, or be pushed at runtime by
 an external system (a CMDB, a provisioning portal) via the API.
 The system does not mandate where specs come from — only that they are
@@ -466,11 +513,11 @@ numbered ACL rules from the filter definition.
 This separation enables two properties that matter:
 
 1. **The same spec applied to different devices produces different
-   config** — because the concrete values come from each device's
-   context, not from the spec itself.
+   config** — because some of the concrete values come from each device's
+   context and not from the spec.
 
-2. **The same spec applied twice to the same device produces identical
-   config** — because the translation is deterministic. This is what
+2. **The same spec applied twice to the same device, with the same operator
+   values, produces identical config** — because the translation is deterministic. This is what
    makes reconciliation idempotent.
 
 ### After application, the intent DB is the authority
@@ -479,51 +526,63 @@ Once intents are written, the intent DB (intent records stored on the
 device in CONFIG_DB) is the primary state. The projection — the expected CONFIG_DB
 — is derived by replaying those intents. External CONFIG_DB edits are
 drift from what the device's own intents declare, not a new "reality"
-that the system accepts. The drift guard detects the divergence and
-refuses writes until the operator reconciles.
+that the system accepts. The drift guard, within the limits given above, detects the divergence and
+refuses writes until it is resolved.
 
 There is no background reconciliation loop — but the system is not
 passive either. Every operation begins by re-deriving expected state
-from the latest intents. If the
-projection and device CONFIG_DB disagree, the drift guard fires. The
-operator must either reconcile (overwrite the device to match intent)
-or clear intents and start fresh.
+from the latest intents. In actuated mode, if the
+projection and device CONFIG_DB disagree in a way the guard can see, the
+drift guard fires. The
+operator must reconcile (overwrite the device to match intent),
+rebuild the device, or — where a deployed spec was changed —
+put the spec back (§21).
 
 Different operation types interact with this model differently:
 
 - **Provisioning** is the initial act of establishing device state from
-  intent. An offline Node builds the complete projection, then
+  intent. A Node working from the topology file builds the complete projection, then
   reconcile delivers it to CONFIG_DB — removing stale keys while
   preserving factory defaults (MAC, platform metadata, port config).
 
-- **Basic operations** (CreateVLAN, ConfigureBGP) read CONFIG_DB to check
-  preconditions — "does this VLAN already exist?" — but generate entries
-  from specs and profile, not from device state.
+- **Basic operations** (CreateVLAN, ConfigureBGP) check
+  preconditions against the Node's own state — "does this VLAN already exist?" — and generate entries
+  from the operator's values, the specs and the profile, not from device
+  state.
 
-- **Service operations** trust the intent record as ground reality.
-  `ApplyService` reads CONFIG_DB for idempotency filtering on shared
+- **Service operations.**
+  `ApplyService` checks the node's records for idempotency on shared
   infrastructure (does the VLAN or VRF already exist?). `RemoveService`
-  reads the intent record — not other CONFIG_DB tables, not
-  specs — to determine what to tear down.
+  starts from the intent record — not from a scan of other CONFIG_DB
+  tables — to determine what to tear down.
 
-### Intent records are ground reality for teardown
+### What a record holds, and what a teardown reads
 
 Intent records live on the device, not in spec files. When an operation is
-applied to a resource, the system writes an intent record to CONFIG_DB
-that captures exactly what was applied — which VLANs, VRFs, ACLs, and
-VNIs were created for that operation.
+applied to a resource, the system writes an intent record to CONFIG_DB.
+Deployed intent is stored in the network, where it is authoritative.
 
-The intent record is the sole input for teardown. `RemoveService` does not
-re-derive the removal from the spec, because the spec may have changed
-between apply and remove. What matters is what was *actually applied*.
-For example, EVPN overlay parameters (L3 VNI, its transit VLAN) are
-stored in the intent record so removal can tear down overlay infrastructure
-without looking up the VPN spec — which may have changed since the
-service was applied.
+A record holds the values that are unique to it — the port, the address,
+the VLAN an operator chose — and refers upward for the rest. A value that
+several records rely on, such as a shared filter, a device's AS number or
+a VPN's VNI, is held once, at the level where it is unique, and is taken
+from that one authoritative source (§22). It is not copied into each record as a second truth; the one deliberate
+exception is the copy a record keeps for its own cleanup (§22).
+
+This relies on deployed specs not being changed. Apart from the content
+of content-hashed objects (§25), changing a deployed definition means
+removing the service first, or defining a new one and migrating to it. A
+value read at its source is then the value the service was deployed with.
+Cleanup is meant not to depend on that: a teardown reads the copy the
+record keeps (§22). Today that copy does not yet give this protection (§22). For a
+content-hashed object, the record is meant to name the object the service
+was deployed with; that is not implemented yet (§25). If a deployed definition is changed
+anyway, the system resists further change (§21).
 
 When adding a new forward operation that creates infrastructure, the
-question to ask is: *can the reverse operation find everything it needs
-in the intent record alone?* If not, the intent record is incomplete.
+question to ask is: *does the record hold every value that is unique to
+it?* If not, the design of the record is incomplete. For values that come
+from a higher level, §22 says what a record keeps for its own cleanup.
 
 ### Why not a reconciler — and why the system is a superset of one
 
@@ -558,7 +617,7 @@ What the system adds beyond a reconciler:
 
 - **On-device state.** Terraform stores state in a file or remote
   backend, separate from the target. Intent records live on
-  the device. No external state to lose, corrupt, or diverge.
+  the device. No separate record of device state to lose, corrupt, or diverge.
 
 - **Same code path connected and offline.** Terraform's plan runs against
   provider APIs. The offline Node runs the same methods
@@ -582,6 +641,11 @@ operating mode.**
 
 ### Baseline prerequisites are non-negotiable
 
+"Baseline" in this subsection means the prerequisites that the
+initialization command establishes on a device before anything else. It is
+not the node's baseline configuration that device setup writes in support
+of services (§15).
+
 The system tolerates writers it cannot see — those touching tables it
 doesn't own (§5 scoping) — but it requires a device baseline it will not
 share. SONiC supports two modes for BGP configuration: unified mode,
@@ -591,14 +655,16 @@ writes BGP configuration to CONFIG_DB and depends on daemons to relay
 those entries. Split mode breaks this path — vtysh bypasses CONFIG_DB
 entirely.
 
-Unified mode is non-negotiable. This is the one place where coexistence
-of two configuration approaches is refused. The initialization command
+Unified mode is non-negotiable. Coexistence
+of two configuration approaches is refused here, as it is for the tables
+the system owns. The initialization command
 establishes the baseline: unified mode enabled, factory artifacts
 cleaned, platform-specific patches applied. After initialization, a
 writer touching tables the system doesn't own is outside the drift
 guard's view — tolerated because invisible, not accommodated as a
-feature (§5); an edit to an owned table is drift. It refuses a writer
-that changes the baseline itself.
+feature (§5); an edit to an owned table is drift. A writer
+that changes the baseline itself breaks the prerequisite the system
+requires.
 
 Other baseline requirements may emerge as new primitives require them.
 The principle is the same: state the prerequisites, establish them once
@@ -607,6 +673,8 @@ at initialization, and leave untouched only what it does not own.
 ---
 
 ## 6. The Interface Is the Point of Service
+
+*Serves strategic point 4 (nodes and interfaces).*
 
 Every service delivery system must choose what it binds to. The choice
 is consequential: whatever entity you choose becomes your unit of
@@ -620,9 +688,9 @@ lifecycle, one blast radius.
 
 This is not a code-organization choice. It is the fundamental
 abstraction of the domain. A network *is*, at its core, services
-applied on interfaces. Routing policy attaches to an interface. VRF
-binding, VLAN membership, ACL application, QoS scheduling, BGP
-peering — all are per-interface. The interface is where abstract intent
+applied on interfaces. VRF
+binding, VLAN membership, ACL application, QoS scheduling, interface BGP
+peering — these are per-interface. The interface is where abstract intent
 meets physical infrastructure:
 
 - **The point of service delivery** — where specs bind to physical ports
@@ -631,14 +699,13 @@ meets physical infrastructure:
 - **The unit of state** — each interface has exactly one service binding
   (or none)
 - **The unit of isolation** — services on Ethernet0 and Ethernet4 are
-  independent
+  independent, apart from the objects they share (§24, §26)
 
-Isolation has one boundary: the container. A component that joins a
+Isolation has two limits: the objects services share (§24, §26), and the container. A component that joins a
 container — an aggregate that presents to the rest of the system as one
 entity, or a shared domain with a single owner — cedes the
 container-scoped portion of its state to that owner. Two members of the
-same container are not independent in what the container owns; they stay
-independent in everything else. Isolation holds between peers, not
+same container are not independent in what the container owns; they stay independent in everything else that is not a shared object. Isolation holds between peers, not
 between a member and the whole it has joined. This is the same rule that
 puts a method on the smallest object with the context to run it:
 container-scoped state belongs to the container, not to each member that
@@ -649,8 +716,8 @@ unit of service in the code. `ApplyService` lives on Interface — not
 on Node, not on Network — because the interface is the entity being
 configured, the point where a service becomes real. Verification
 lives on Node because the node holds the device connection.
-`GetService` lives on Network because services are network-wide
-definitions independent of any device.
+`GetService` lives on Network because service definitions are held by the
+network, not by a device.
 
 ```
 ┌────────────────────────────────────────────────┐
@@ -686,8 +753,8 @@ definitions independent of any device.
 
 The general principle: **a method belongs to the smallest object that
 has all the context to execute it.** When `Interface.ApplyService()` is
-called, the interface reaches up to the Node for the AS number, up to
-the Network for the service spec, and combines them
+called, the interface reaches up to the Node for the AS number and for
+the service spec as that device resolves it, and combines them
 with its own identity to produce CONFIG_DB entries. No external
 function orchestrates this — the object has everything it needs through
 its parent chain.
@@ -721,12 +788,12 @@ the same commitment: "I forward packets in this domain."
 The interface configuration layers naturally:
 
 - **Physical** — port properties (mtu, speed, admin_status). Set
-  once, rarely changed. Baseline infrastructure (§15) — its reverse
-  is reconcile, not individual undo.
+  once, rarely changed. A property is set and cleared by its own pair of
+  operations (§15).
 - **Forwarding mode** — which domain the interface joins. Bridge
   domain or routing domain. One binding per interface.
 - **Policy** — ACL filtering, QoS shaping. Independent lifecycle
-  from forwarding mode — changing a QoS policy does not require
+  from forwarding mode — changing which QoS policy is bound does not require
   re-specifying the forwarding domain.
 - **Service** — composite that orchestrates the layers above. The
   operator's primary tool; the individual layers exist for granular
@@ -742,6 +809,8 @@ at different rates, for different reasons.
 ---
 
 ## 7. Definition Is Network-Scoped; Execution Is Device-Scoped
+
+*Serves strategic point 7 (the network does not follow a specification change by itself) and strategic point 3 (the promise).*
 
 The "transit" service defines what eBGP peering looks like — peer
 group, route policy, filter references. It says nothing about which
@@ -760,9 +829,9 @@ lifecycle. Both directions of coupling are unnecessary if definition
 lives at the network level and execution at the device level.
 
 A service can be defined before any device connects. A device can
-consume a service defined after it connected. Neither layer should
-require the other to be in a particular state for its own operations
-to succeed.
+consume a service defined after it connected. Each layer has
+its own lifecycle; where the two meet — a definition that is deployed —
+the rule further down applies.
 
 ### Hierarchical spec resolution
 
@@ -821,12 +890,20 @@ The device state follows the same rule (§34: fresh state per unit of
 work). The view of the specs is the other input an operation reads, and it
 is derived the same way, at the same moment.
 
+Fresh resolution is how a change to a deployed definition is noticed, not
+how it is delivered. A deployed definition is not meant to be changed,
+apart from the content of content-hashed objects (§25). If one is, the next
+unit of work sees the change, finds that the device no longer matches, and
+the system resists further change until the definition is put back (§21).
+The copy a record keeps for its own cleanup (§22) is not a kept view:
+nothing resolves through it.
+
 ### Authoring overrides: the base-layer invariant
 
 Resolution above is the read side. When a system also lets you *author* an
 override at a narrower layer, one invariant keeps the layering sound: **a
-value may exist at a narrower layer only if it also exists at the broadest
-layer.** An override refines an existing base; it never introduces a name
+named definition may exist at a narrower layer only if it also exists at the
+broadest layer.** An override refines an existing base; it never introduces a name
 that lives only at a leaf.
 
 This is what keeps resolution total. Every consumer's lookup chain bottoms
@@ -834,10 +911,11 @@ out at the base layer, so a reference can never resolve from some vantage
 points and dangle from others — a failure mode that is both expensive to
 check (it is per-consumer) and impossible to tell apart from a typo. With
 the invariant, integrity stays simple: forward checks run at the base
-layer unchanged; deleting an override is always safe (consumers fall back
-to the base); deleting the base — or a container still holding overrides —
-is refused while anything references or overrides it. The trade is a small
-authoring discipline (define the base first) for resolution that is total
+layer unchanged; deleting an override never leaves a reference dangling (consumers fall back
+to the base), though deleting one that is deployed is still a change to a
+deployed definition; deleting the base — or a container still holding overrides —
+is refused while another definition references or overrides it. The trade is a small
+authoring discipline (define the base first) for resolution, of one definition's references to another, that is total
 by construction.
 
 **Define once at the broadest applicable scope; override only where
@@ -848,6 +926,8 @@ override always rests on a base-layer definition.**
 
 ## 8. Scope Boundaries — What the System Owns
 
+*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+
 A tool that deploys infrastructure *and* configures devices *and*
 orchestrates multi-device workflows has three jobs — and a refactor to
 any one of them can break the other two. The blast radius of a change
@@ -855,10 +935,15 @@ is the entire tool, because the abstraction levels are entangled inside
 a single process. This is the default architecture of most automation
 systems, and it is the reason most automation systems are fragile.
 
-The system operates per-device — one scope, one failure domain. Each operation targets one device,
+Each operation targets one device — one scope, one failure domain —
 translating specs into CONFIG_DB entries through an SSH-tunneled Redis
-connection. The system never talks to two devices at once. Multi-device
-coordination is not its job.
+connection. The system does not itself carry out a multi-device or
+multi-touch change in one pipeline. It serves many devices at once, each
+through its own actor; a change that spans devices comes from the actions
+of a workflow engine, or of a user through the CLI.
+
+The system is a platform that workflow systems operate over. It is not a
+workflow application and does not suggest a workflow.
 
 The system is a client-server architecture. The server loads
 specs, maintains device connections, and exposes all operations as an
@@ -900,10 +985,14 @@ the owner's files or spawn its binary.
 - Orchestrators invoke the owning tool's API, passing spec references by
   name.
 
-This means no shared libraries (a change to internal types does not
-require rebuilding anything else), no coupling to another tool's on-disk
-layout (only to its API), and one writer per kind of data (§27). Each
-tool is a separate binary with a separate failure domain.
+This means every consumer — the CLI, the test orchestrator, the lab tool and a
+GUI alike — uses the same HTTP API. There is no coupling to another tool's
+on-disk layout (only to its API), and one writer per kind of data (§27).
+What tools built from this codebase also share is the definition of the
+public types and the HTTP client (and, today, a few internal names, §33);
+none of them calls another in-process. Each
+tool keeps its own data and its own API, whether the tools run as separate
+programs or as engines inside one server.
 
 ---
 
@@ -916,6 +1005,8 @@ primitive, and a delivery pipeline that makes every pattern stick.
 
 ## 9. The Opinion Is in the Pattern
 
+*Serves strategic point 1 (what newtron is) and strategic point 3 (the promise).*
+
 The Node enforces opinions — but not at the level most opinionated
 tools choose. It does not prescribe a topology. It prescribes the
 bricks.
@@ -925,10 +1016,12 @@ binding, an ACL rule — can be configured many ways in CONFIG_DB. An
 operator choosing between them isn't making a topology decision. They're
 making a *primitive* decision — how this one unit of configuration should
 look on the device. The system makes that decision once, for every
-primitive, and gives the operator everything else back.
+primitive, decides how primitives may be combined, and leaves the
+topology and the network's own details to the operator.
 
 The opinions live at the smallest possible level — the individual
-CONFIG_DB entry pattern — not at the network level. The system does not
+CONFIG_DB entry pattern, and the combinations of primitives that are
+allowed — not at the network level. The system does not
 prescribe a network topology. It does not tell you how many spines to
 deploy or where to place your overlays. It prescribes how each unit of
 configuration should look. What you build from those units — the
@@ -939,12 +1032,12 @@ This produces two distinct layers of architecture:
 - **Configuration architecture** — one pattern per primitive. How a VLAN
   is structured, how a BGP neighbor is established, how a service binds
   to an interface. These patterns can evolve — all-eBGP today, new
-  routing models tomorrow — but at any point in time, each primitive has
-  exactly one pattern.
+  routing models tomorrow — but at any point in time, each primitive has exactly one pattern (the one deliberate pair of forms,
+a standalone ACL and a service's filter, is in §17).
 
 - **Topology architecture** — the operator's composition. Spine-leaf,
   hub-spoke, single overlay, multiple overlays, two nodes or two hundred.
-  The system constrains the building blocks, not the building.
+  The system constrains the building blocks and how they may be combined, not the building.
 
 Consistent primitives compose into a coherent network. This is not a
 hope — it is a structural consequence. When every VLAN follows the same
@@ -955,6 +1048,8 @@ same hand. Coherence is not imposed from above; it emerges from below.
 ---
 
 ## 10. Delivery Over Generation
+
+*Serves strategic point 3 (the promise) and strategic point 7 (the network does not follow a specification change by itself).*
 
 Because the Node unifies intent and reality in a single code path —
 specs flow in through the spec source, device state flows in through
@@ -993,8 +1088,9 @@ addresses each one directly:
 
 2. **Applied as one ordered set.** Every mutating operation produces a
    ChangeSet — a complete, ordered description of what will change —
-   computed fully before any Redis write occurs. Dry-run is the default;
-   execution is opt-in. The intent record leads the set, so
+   computed fully before any Redis write occurs, which is what lets the
+   external interfaces default to a dry run (§12). The intent record leads
+   the set, so
    configuration never reaches the device without the receipt that
    explains it. A composite delivery commits the whole set in one Redis
    transaction; an incremental operation writes its entries in order and
@@ -1008,16 +1104,16 @@ addresses each one directly:
    or different, you know immediately — not when a health check fails an
    hour later.
 
-4. **Reversible by construction.** Every forward operation records what
-   it did — on the device, as an intent record. Teardown reconstructs
-   from what was actually applied, not from current device state that may
-   have changed since. No guessing, no scanning, no "does this entry
-   belong to me?"
+4. **Reversible by construction.** Every forward operation records its
+   intent — on the device, as an intent record. Teardown starts from
+   that record, not from a guess at which entries on the device might be
+   its own (§22 says what a record holds).
 
-These four are the enforcement contract of §3 — properties of the
-pipeline, not of any primitive. What follows from that is the point here:
-the pipeline absorbs growth, so individual primitives never have to earn
-their own reliability.
+These four are the enforcement contract of §3. The pipeline supplies the
+first three for every primitive and requires each primitive's opposite
+(§3), the baseline being the one exception (§15). What follows from that is the point here:
+the pipeline absorbs growth, so individual primitives do not each build
+their own validation, ordered application or verification.
 
 ---
 
@@ -1027,13 +1123,15 @@ Opinions and delivery guarantees are promises. Promises without
 machinery are aspirations. These eight principles describe the concrete
 mechanisms — the ChangeSet that makes every operation previewable,
 executable, and verifiable; the validation that prevents bad writes
-from reaching the device; the symmetric operations that ensure
-nothing the system creates becomes permanent debris; the verb
+from reaching the device; the opposites that let
+what the system creates be removed again; the verb
 vocabulary that encodes lifecycle contracts in names; the operation
 granularity that bounds coherence; and the write ordering that
 respects SONiC's invisible dependency graph.
 
 ## 11. The ChangeSet Is the Universal Contract
+
+*Serves strategic point 3 (the promise) and strategic point 8 (the same pattern for the same class of problem).*
 
 Most systems preview changes with one mechanism, execute them with
 another, and verify them with a third. The three mechanisms are built
@@ -1051,13 +1149,13 @@ with table, key, operation type, old value, and new value:
 1. **Dry-run preview** — display what would change before anything is
    written. The ChangeSet *is* the preview.
 2. **Execution receipt** — the same ChangeSet drives the Redis writes.
-   What was previewed is what gets written.
+   Within one request, what was previewed is what gets written.
 3. **Verification contract** — the verification primitive re-reads CONFIG_DB and
    diffs against the same ChangeSet. What was written is what gets
    verified.
 
 The three representations cannot diverge because they are one
-representation. Creating a VLAN produces a ChangeSet with one entry.
+representation. Creating a VLAN produces a ChangeSet with a few entries.
 Applying a service produces a ChangeSet with a dozen. Composite
 delivery uses a different write path but the same verification:
 re-read every entry from CONFIG_DB, diff against what was expected.
@@ -1068,11 +1166,12 @@ and verifiable. Adding a new operation never requires adding a new
 verification method.
 
 A ChangeSet is the unit of a single invocation — computed whole before
-any write, and the boundary at which reversal is defined. If an
+any write. It is not what an operation is undone from; that is the
+operation's opposite (§15). If an
 orchestrator makes multiple invocations and the second fails, deciding
-whether to roll back the first is the orchestrator's responsibility.
-The system provides the mechanism (each ChangeSet can be reversed
-through domain operations); the orchestrator decides the policy.
+whether to undo the first is the orchestrator's responsibility.
+The system provides the mechanism (an operation is undone through its
+opposite, §15); the orchestrator decides the policy.
 
 ### Replace semantics: teardown-replace uses DEL+HSET
 
@@ -1091,16 +1190,21 @@ diff, never a `DEL`+`ADD` of the same key (§43).
 
 ---
 
-## 12. Dry-Run as First-Class Mode
+## 12. Dry-Run by Default at the External Interfaces
 
-Every mutating operation supports dry-run as the **default behavior**.
-An explicit execute flag is required. Without it, operations preview
-what would change and return.
+*Not a strategic point: this is the dry-run safeguard that the strategic points list under "Not strategic points".*
 
-This is not just a safety feature — it is an architectural constraint
-that shapes how every operation is written. An operation that can
-preview its changes without executing them *must* separate computation
-from execution. The ChangeSet must be fully resolved — every table,
+*Established practice: the dry run* — preview a change, then apply it. Nothing here is original; what the section adds is where the default is placed (the external interfaces) and why the preview is exact. **Narrower here:** the default applies at the external interfaces only — the CLI and the HTTP API. It is not a strategic point, and it is not a staging or approval workflow.
+
+Seen from its external-facing interfaces — to a user through the CLI, to
+other programs through the API — the system does a dry run by default. A
+change is executed only when the request carries an explicit indication to
+execute. Code written for the system keeps it that way.
+
+This is a safeguard at the interface, not a thesis of the architecture. It
+rests on a rule that shapes how every operation is written: an operation
+that can preview its changes without executing them *must* separate
+computation from execution. The ChangeSet must be fully resolved — every table,
 every key, every field — before any Redis write occurs. You cannot
 write an operation that "figures out what to do as it goes," because
 dry-run mode would have nowhere to stop.
@@ -1125,6 +1229,10 @@ provisioning possible.**
 
 ## 13. Prevent Bad Writes, Don't Just Detect Them
 
+*Serves strategic point 3 (the promise).*
+
+*Established practice: fail-closed validation* — anything not known to be valid is refused before it is written. The section applies it at two points: preconditions on the operation, and the schema on every entry. **Narrower here:** the refusal is before the write and about what the system itself writes. It makes no judgement on what the device's programs then do with a valid write (§14).
+
 Catching bad writes after they land is too late. The SONiC daemon
 that ingests an invalid entry may crash, silently corrupt state, or
 enter an unrecoverable mode before any post-write check can run. The
@@ -1148,7 +1256,7 @@ precondition("apply-service", ifName)
     .RequireInterfaceExists(ifName)
     .RequireInterfaceNotLAGMember(ifName)
     .RequireNoExistingService(ifName)
-    .RequireVTEPExists()        // if EVPN service
+    .RequireVTEPConfigured()    // if EVPN service
     .Result()
 ```
 
@@ -1170,13 +1278,20 @@ that checks types, ranges, enums, and patterns for every table and
 field:
 
 ```
-function ChangeSet.Apply(node):
-    // ... precondition checks (business logic) ...
-    error = this.Validate()
+function operation(node, ...):
+    // (precondition checks already ran)
+    changeSet = build the entries
+    error = validate every entry against the schema
     if error:
-        return error  // schema violations → no writes at all
-    // ... Redis writes ...
+        return error  // schema violations → nothing enters the projection,
+                      // and nothing is written
+    apply the entries to the projection
+    return changeSet  // delivered later, without a second validation
 ```
+
+Validation happens once, at the point an entry enters the projection, in
+every state of the Node — so an offline build is validated exactly as a
+live change is.
 
 The schema is **fail-closed**. Unknown table → error. Unknown field →
 error. Every table the system writes must have a schema entry. Adding a
@@ -1189,16 +1304,16 @@ seconds later.
 patterns in the system's schema must match the SONiC YANG model. When
 they diverge, the deviation is documented with an explanation.
 
-**Preconditions and schema validation together make the invalid states
-unrepresentable at the API level.** The operator who passes a bad value
+**Preconditions and schema validation together stop the invalid states
+they know about before any write.** The operator who passes a bad value
 gets an immediate, specific error — not a daemon crash thirty seconds
 later.
 
 ### Two kinds of refusal — and they are not the same
 
-Pre-operation checks refuse work for two fundamentally different
-reasons. The first: "the resource you're targeting doesn't exist." The
-VLAN isn't in CONFIG_DB. The interface isn't on the device. The VRF was
+Two of the reasons a pre-operation check refuses work are easy to confuse,
+and must not be. The first: "the resource you're targeting doesn't exist." The
+VLAN doesn't exist. The interface isn't on the device. The VRF was
 never created. This is a precondition failure — the operation's subject
 is absent.
 
@@ -1211,8 +1326,10 @@ kind, naming the consumers that still depend on the resource.
 The two must return different error types because callers respond to
 them differently. During normal interactive use, both are errors — the
 operator sees a message and adjusts. But during automated recovery
-(rolling back a crashed operation), "doesn't exist" means the forward
-operation never created the resource — skip it, nothing to undo. "Has
+(an orchestrator undoing a change by running its opposites, §15),
+"doesn't exist" means the forward
+operation never created the resource — skip it, nothing to undo (a record
+whose definition has gone missing is a separate case, §20). "Has
 active consumers" means something the recovery path didn't expect —
 stop and let the operator investigate.
 
@@ -1229,6 +1346,8 @@ gracefully skip missing resources.
 ---
 
 ## 14. Verify Your Writes; Observe Everything Else
+
+*Serves strategic point 3 (the promise) and strategic point 2 (newtron is a platform, not a workflow application).*
 
 A tool that writes CONFIG_DB entries and a tool that checks whether
 routes propagated across a fabric are doing fundamentally different
@@ -1247,8 +1366,8 @@ The line is drawn at what the system can *know* versus what it can only
 primitive re-reads every CONFIG_DB entry just written and diffs against
 the ChangeSet. If
 anything is missing or different, it's a bug in the system or a device
-anomaly. There is exactly one assertion primitive — because there is
-exactly one write mechanism (the ChangeSet). This assertion is
+anomaly. For the system's own writes there is exactly one assertion primitive: whatever path wrote the
+entries, the check is the same re-read and comparison (§11). This assertion is
 absolute: the system knows what it wrote, so it can verify with
 certainty.
 
@@ -1261,7 +1380,7 @@ the caller decide what it means.
 The reason observations cannot be assertions: "Is this route correct?"
 depends on what other devices are advertising, what the fabric topology
 looks like, what filters are in play, whether another operator just
-changed something. The system operates on a single device. It has no
+changed something. Each operation works on a single device and has no
 visibility into the network-wide state that would make a route
 "correct" or "incorrect." Only an orchestrator that sees multiple
 devices can make that judgment.
@@ -1300,16 +1419,26 @@ assumptions that break when the calling context changes.
 
 ---
 
-## 15. Symmetric Operations — What You Create, You Can Remove
+## 15. Every Operation Has an Opposite — What You Create, You Can Remove
 
-A configuration database without reverse operations only accumulates.
-State grows monotonically. Given enough operations over enough time,
-the device becomes unknowable — crusted with orphaned entries that no
-one remembers creating and no tool knows how to remove. This is not a
-hypothetical failure mode; it is the default trajectory of every network
-device managed by tools that can create but not cleanly destroy.
+*Serves strategic point 9 (all change moves forward) and the rule "a shared object lives as long as it has users".*
 
-Every mutating operation must have a corresponding reverse.
+*Established practice: compensating actions, as in the saga pattern* — work is undone by running a defined opposite of each step, not by restoring a saved copy. The section applies it per operation and leaves the sequencing of opposites to the orchestrator. **Narrower here:** the system supplies the opposite of each operation and nothing more. It has no saga, no coordinator, no log of steps and no automatic rollback; choosing and sequencing opposites belongs to the orchestrator above it, and the baseline has no opposite at all.
+
+Every operation that adds configuration has an opposite that undoes exactly
+what it did: for a create of something there is a delete of that thing.
+Without opposites a configuration database only accumulates, and entries
+remain that no tool knows how to remove. The one exception is the device
+baseline, which is foundational: it has no opposite of its own, and the
+device is rebuilt as a whole instead (below).
+
+Opposites are also how the system goes back. There is no rollback:
+returning to an earlier state is a roll forward, in which the opposites of
+the changes are run in reverse order. An orchestrator owns that; the system
+supplies the opposites.
+
+Every operation that adds configuration must have a corresponding reverse,
+the baseline excepted.
 If the system can create a VRF, it must be able to delete that VRF. If
 it can apply a service, it must be able to remove that service. If it
 can bind an ACL to an interface, it must be able to unbind it. No
@@ -1320,10 +1449,10 @@ CONFIG_DB state created by the system should require a human with
 (`setup-device`) writes loopback, BGP globals, VTEP, device metadata,
 and optionally route-reflector configuration. These have no individual
 reverse — you never tear down BGP from a fabric switch without
-rebuilding the device. Their collective reverse is reconcile, which re-derives the
-projection from current intents and delivers it to the device. The
+rebuilding the device. Their collective reverse is a rebuild of the device, which delivers its
+fully recomputed state. The
 `setup-*` verb signals this lifecycle: no individual reverse exists;
-remediation is reconcile.
+remediation is a rebuild.
 This is not a gap in symmetry — it is a recognition that baseline
 infrastructure is replaced as a unit, not dismantled piecewise. Every
 standalone resource operation (create-vrf, apply-service, bind-acl,
@@ -1342,11 +1471,46 @@ VRFs, VLANs, ACLs, BGP neighbors, and a service binding;
 `RemoveService` reads the binding and clears what the service owns,
 checking whether shared resources are still in use before deleting them.
 
-**A reverse clears the namespace it owns; it does not remove "what was
-created."** The distinction sounds pedantic and is not. Nothing records
-what was created — expected state is re-derived from current definitions,
-so a value that moved since the apply reads as its new value everywhere a
-teardown could look. A reverse built to remove a remembered extent is
+A service is a small orchestration of primitives, and cleanup is a critical
+part of that orchestration. So anything that falls into the context of a
+service — a VLAN it delivers into, the VRF it routes in — is acted on by the
+service's cleanup, whether or not it existed before the service was applied.
+There is no marker for who made it, and no good way to keep one: the service
+calls the same primitive an operator would, and the result is the same
+record. A shared object still stays while anything else uses it (§24). The
+cleanup belongs to the service: removing a primitive on its own removes that
+primitive and nothing it depends on, so a VLAN outlives the removal of a
+membership an operator added by hand.
+
+The reverse case has one rule too. An operator can attach something by a
+primitive to a thing a service created — a member port to the service's
+VLAN, a static route to its VRF, a BGP peer to the address it put on an
+interface. When the last service using that thing is removed and such a
+dependent remains, the removal is refused, and the refusal names the
+dependents. The service's cleanup does not leave the thing standing with no
+service behind it, and it does not reach out and remove what the operator
+attached. The operator removes the dependents by their own operations and
+then removes the service. While another service still uses the thing, there
+is nothing to refuse: the service is removed and the shared thing stays
+(§24). Removing dependents by force — deleting a container and recursing
+down to the members that belong to it alone — is not part of this rule and
+is left for later.
+
+**How a reverse finds what to undo: it clears the namespace it owns; it
+does not work from a remembered list of "what was created."** A content-hashed
+object is where it must work from a recorded name, because that name cannot
+be guessed (§25). The result is
+the same — what belongs to the operation alone is gone, and a shared object
+stays while it has other users — but it does not depend on a remembered list of what the
+apply created. The distinction sounds pedantic and is
+not. Today, for most values that come from a definition, the record is not a
+reliable memory of what they were at apply time: expected state is
+re-derived from current definitions, and the copies a record keeps are
+rewritten with it (the limit §22 describes), so such a value that moved
+since the apply reads as its new value everywhere a teardown could look. The names
+of content-hashed objects are kept in the record because they cannot be
+guessed from the resource's identity (§25); today they too are rewritten
+when the definition changes. A reverse built to remove a remembered extent is
 therefore built on something that does not exist, and it under-deletes
 the moment a definition shrinks.
 
@@ -1368,10 +1532,11 @@ table refuses while interfaces are bound to it rather than unbinding them,
 because those records belong to their interfaces.
 
 Seen this way the baseline exception above is not a different mechanism.
-`setup-*` has no individual reverse because the space it owns is the whole
-device, and the operation that clears the whole device is reconcile.
+`setup-*` has no individual reverse because it lays the foundation that
+everything else on the device stands on, and that foundation is replaced
+by a rebuild.
 
-The current operation pairs:
+Operation pairs today include:
 
 | Create | Remove |
 |--------|--------|
@@ -1391,16 +1556,16 @@ The current operation pairs:
 | `AddStaticRoute` | `RemoveStaticRoute` |
 | `SetProperty` | `ClearProperty` |
 
-Baseline operations (no individual reverse — remediation is reconcile):
+Baseline operations (no individual reverse — remediation is a rebuild):
 `SetupDevice`. A `set-*` verb is not automatically reverseless:
 `set-property` has a real `clear-property` reverse and belongs in the
 table above; only the `setup-*` device baseline is replaced as a unit
 rather than undone piecewise.
 
-VLAN membership is not a standalone operation — it is a forwarding
-mode decision (§6). Joining a VLAN bridge domain and joining a VRF
-routing domain are the same operation on an interface; the pair
-`ConfigureInterface`/`UnconfigureInterface` covers both.
+VLAN membership is a forwarding mode decision on an interface (§6).
+Joining a VLAN bridge domain and joining a VRF routing domain are both made
+through the interface; each tagged VLAN on a trunk is recorded on its own and can be
+removed on its own.
 
 PortChannel members and ACL rules remain standalone symmetric pairs
 because they are container-subject operations (§30) — the operator
@@ -1408,15 +1573,16 @@ manages the container's children directly, not through an interface
 forwarding-mode decision.
 
 RefreshService is not a pair — it combines removal and reapplication
-as a single operation. When a service's spec changes after it was
-applied, RefreshService tears down the old configuration using the
+as a single operation. When the content that may change under a deployed service changes (§25),
+RefreshService today tears down the old configuration using the
 binding (exactly as RemoveService would) and applies the new
-definition in its place.
+definition in its place. For a content-hashed object the intended order is
+the other one — the new object first (§25, which also gives today's limits).
 
 When adding a new operation that creates CONFIG_DB state, the
 corresponding removal operation is not optional — it is part of the
 feature. Ship both or ship neither. Baseline operations (`setup-*`)
-are the sole exception — their reverse is reconcile. (`set-*` is not
+are the sole exception — their reverse is a rebuild. (`set-*` is not
 baseline: `set-property` reverses with `clear-property`.)
 
 The symmetry extends down to the config generator layer — the pure
@@ -1424,13 +1590,19 @@ functions that construct CONFIG_DB entries (see §29):
 
 | Forward verb | Reverse verb | Example |
 |-------------|-------------|---------|
-| `create*` | `delete*` / `destroy*` | `createVlanConfig` / `destroyVlanConfig` |
-| `enable*` | `disable*` | `enableArpSuppression` / `disableArpSuppression` |
-| `bind*` | `unbind*` | `bindIpvpn` / `unbindIpvpn` |
-| `assign*` | `unassign*` | `assignIpAddress` / removal via key |
+| `create*` | `delete*` / `destroy*` | the VLAN pair: `create-vlan` / `delete-vlan` |
+| `enable*` | `disable*` | turning ARP suppression on and off for a VLAN |
+| `bind*` | `unbind*` | attaching a VRF to an IP-VPN and detaching it: `bind-ipvpn` / `unbind-ipvpn` |
+| `assign*` | `unassign*` | giving an interface an address / removal via key |
 
-`destroy*` is reserved for cascading teardowns that scan ConfigDB for
-dependent entries (members, VNI mappings, etc.) and remove them all.
+`destroy*` is reserved for teardowns that also remove the entries belonging
+to the resource itself (its VNI mappings, for example).
+
+The examples that will last are the operation names — `create-vlan` /
+`delete-vlan`, `bind-ipvpn` / `unbind-ipvpn`. They are the names in the
+operation registry, in the API routes, and in the intent records stored on
+devices, so they do not change with a refactor. Names of internal functions
+do, and this document describes those in words.
 Simple `delete*` removes a single entry. When adding a new forward
 config generator, the reverse must be added in the same commit.
 
@@ -1453,22 +1625,24 @@ replicate.
 
 Only domain-level reverse operations (`RemoveService`, `UnbindACL`,
 `UnbindQoS`) have the context to determine whether a shared resource
-can be safely removed. Dependency checking scans the node's intent
-collection (actuated intents) in addition to CONFIG_DB, ensuring that
-shared resource removal accounts for all declared consumers — not just
-what happens to be present in the database at scan time. Rollback is
+can be safely removed. Dependency checking reads the node's intent
+records, so that
+shared resource removal accounts for the consumers declared in those
+records — not just
+what happens to be present in the database at scan time. Going back is
 therefore an orchestrator concern: if an orchestrator applies services to
 three interfaces and the second fails, it calls `RemoveService` on the
 first — not "reverse the first ChangeSet." The system provides
 reference-aware building blocks; the orchestrator decides when to
 invoke them.
 
-**If the system creates it, the system must be able to remove it. No
+**If the system creates it, the system must be able to remove it — the
+baseline by rebuilding the device, everything else by its opposite. No
 orphans, no manual cleanup, no `redis-cli` required.**
 
 ### Never enter a state you can't recover from
 
-Symmetric operations guarantee that every forward action has a reverse.
+Opposites mean that a forward action has a reverse.
 But the reverse only helps if you can find what needs reversing. If a
 process crashes mid-apply, the in-memory ChangeSet is lost — the
 reverse operations exist but nobody knows to call them.
@@ -1508,8 +1682,8 @@ The structural proof is simpler: **the projection derived from intent
 replay either matches the device or it doesn't.** If a process crashes
 mid-apply, the drift guard on the next connect detects that the
 projection (from intent records on the device) diverges from actual
-CONFIG_DB. Reconcile re-delivers the projection. No timer, no
-threshold, no edge cases.
+CONFIG_DB. Reconcile re-delivers the projection. No timer and no
+threshold (the comparison's own limits are in §5).
 
 This pattern applies beyond intent records. Anywhere a heuristic
 (timeout, polling interval, retry count) is used to detect a condition,
@@ -1558,43 +1732,46 @@ its round trip is a one-way door, and one-way doors are where state goes to rot.
 
 ## 16. Verb Vocabulary — The Name Is the Lifecycle Contract
 
+*Serves strategic point 9 (all change moves forward).*
+
 The leading verb of an operation name is not a style choice — it is a
 contract about the operation's lifecycle behavior. An operator who knows
 the verb knows whether a teardown command exists and what it's called.
 
 | Verb | Lifecycle | Reverse |
 |------|-----------|---------|
-| `setup-*` | Device-lifetime. Done once at provisioning. | reconcile |
+| `setup-*` | Device-lifetime. Done once at provisioning. | rebuild |
 | `set-*` | Field assignment. Per-resource. | `clear-*` |
 | `create-*` | Named resource with independent lifecycle. | `delete-*` |
 | `add-*` | Instance in a collection. | `remove-*` |
 | `bind-*` | Relationship between resources. | `unbind-*` |
 | `apply-*` | Composite (service, policy). | `remove-*` |
-| `configure-*` | Multi-field configuration of existing resource. | `unconfigure-*` |
+| `configure-*` | Multi-field configuration on something that already exists (an interface; for an IRB, its VLAN). | `unconfigure-*` |
 
 QoS uses `bind-qos` / `unbind-qos` (not `apply-*`) because a QoS policy is a shared
 device-wide object referenced by per-interface bindings — the same shared-object model
 as ACLs and IP-VPNs (§24).
 
 Two rules follow:
-- `setup-*` = no individual reverse; its collective reverse is
-  reconcile. (`set-*` is not in this class — `set-property` reverses
+- `setup-*` = no individual reverse; its collective reverse is a
+  rebuild. (`set-*` is not in this class — `set-property` reverses
   with `clear-property`.)
-- Every other verb has a specific reverse verb. A developer adding a
+- Every other verb in the table has a specific reverse verb. A developer adding a
   `create-*` operation must also implement `delete-*` in the same
   commit (§15).
 
 This extends §32 (verb-first naming) from a style preference to a
-behavioral contract, and refines §15 (symmetric operations) with a
+behavioral contract, and refines §15 (every operation has an opposite) with a
 vocabulary that encodes the symmetry into the name itself.
 
 ---
 
 ## 17. Operation Granularity — Coherent, Not Minimal
 
+*Serves strategic point 4 (nodes and interfaces) and strategic point 9 (all change moves forward).*
+
 An operation is the smallest unit that leaves the device in a
-consistent, independently useful state. This determines what gets one
-intent record, one ChangeSet, one API call, and one reverse operation.
+consistent, independently useful state. This determines what is a resource in its own right; every operation, on a resource or on a member of one, gets one ChangeSet, one API call, and one reverse operation (the baseline and refresh excepted, §15).
 
 **Too small** — splitting below the coherence boundary:
 
@@ -1628,36 +1805,43 @@ This principle connects to:
 
 ### Right-sizing intent records
 
-The coherence test determines not only what constitutes an operation
-but what constitutes an independent intent record. If a mutation
-doesn't produce independently useful state, it doesn't get its own
-record — it updates the intent of the resource it belongs to.
+The coherence test decides what is a resource in its own right. It does not
+decide what gets a record. Whatever an operation adds, and its opposite removes, has a record of its
+own; what differs is which record it depends on. The one thing with no
+record of its own is the content of a content-hashed object (below).
 
 The resource is the unit of intent (§19). Operations create, evolve,
 and delete a resource's intent record over its lifetime. The record
 captures the resource's current state — not a log of operations that
 acted on it.
 
-Three categories:
+Four categories:
 
 - **Standalone resources** pass the coherence test and have
   independent lifecycles. VLANs, VRFs, ACLs, PortChannels,
   interfaces, overlays, static routes, the device baseline. Each
-  gets one intent record.
+  gets its own intent record (an interface carries one for each layer of
+  §6).
 
   IRB is standalone but distinct from the forwarding mode pattern.
   An IRB creates a routed interface on a bridge domain — it
-  requires both VLAN and VRF to exist, and spans both. It is not
+  requires its VLAN, and its VRF when it is placed in one, and spans both. It is not
   an interface choosing bridged or routed; it is the entity that
   bridges L2 and L3. This is why IRB has its own operation and
   intent, separate from the interface forwarding mode.
 
-- **Structurally subordinate children** fail the coherence test —
-  they are not independently useful without their container. An ACL
+- **Structurally subordinate children** are not resources in their own
+  right — they are not independently useful without their container —
+  though adding and removing one is still an operation. An ACL
   rule without its ACL table is a fragment of nothing. A bonded port
   without its LAG has surrendered its independent forwarding role.
-  These are tracked in the parent's intent, which evolves as
-  children are added and removed.
+  Each still has an intent record of its own — it is added and removed by
+  an operation with an opposite (§15) — and that record depends on the
+  container's record. The container's own values do not change as members come
+  and go — only its list of the records that depend on it does — and a container is not removed out from under its members: its reverse
+  clears them first, or refuses while they remain. The ACL
+  meant here is a standalone one, filled rule by rule through the
+  primitives.
 
 - **Forwarding domain members** — interfaces that join a VLAN or
   VRF — pass the coherence test. An interface in a VLAN is
@@ -1666,7 +1850,23 @@ Three categories:
   know its members because the members know which container they
   joined.
 
-The distinction between the last two: is the relationship a
+- **The content of a content-hashed object** (§25) — the rules of a
+  service's filter — has no records at all. The object has one record,
+  which names the definition it came from and refers upward to it (§22).
+  Its content is not added to or removed from piece by piece: a change of
+  content is a different object under a different name.
+
+**Two ways of realizing the same thing are kept apart.** A standalone ACL
+and a service's filter both become an ACL on the device. The standalone
+form is the primitive, which like every primitive can be driven on its own,
+for testing. The content-hashed form is what a service uses, and it exists
+to solve a lifecycle problem (§25). An operation of one form must not act
+on an object of the other: a rule added through the primitive to a
+content-hashed ACL would leave its name no longer describing its content.
+(State today: the record of a service's filter ACL names its filter
+definition, but no operation yet uses that to refuse.)
+
+The distinction between the second and the third: is the relationship a
 forwarding decision or a structural subordination? A forwarding
 decision is an interface-level choice — the interface retains its
 identity and chooses which domain to participate in. The interface
@@ -1678,6 +1878,10 @@ is the component.
 ---
 
 ## 18. Write Ordering and Daemon Settling
+
+*Serves strategic point 10 (database only).*
+
+*Established practice: ordering a dependency graph, and waiting on a condition rather than a timer* — entries are written parents first, and a wait is on a fact that can be checked. The section applies both to CONFIG_DB and the daemons that read it. **Narrower here:** there is no dependency solver. The order is written by hand in each primitive, and which orderings matter is learned case by case on real devices (§37).
 
 CONFIG_DB is a flat key-value store, but its consumers are not. The
 daemons that react to CONFIG_DB changes — orchagent, vlanmgrd, vrfmgrd,
@@ -1712,8 +1916,9 @@ delivery* does not help here — a composite commits them together and
 the two daemons still race, which is exactly how this bug reproduces.
 What separates them is time: the VRF settles before the interface is
 written. Where that settling can't be arranged ahead — a cold provision
-writes both at once — the binding is verified afterward and re-driven if
-the kernel dropped it, because intfmgrd does not retry (RCA-037). So the
+writes both at once — the binding is checked afterward and set again where
+the kernel dropped it, because intfmgrd does not retry; the recorded case
+does this with a step in its test suite (RCA-037). So the
 honest rule has two halves: order entries within a delivery so a daemon
 consuming them in sequence sees parents first, and for a dependency that
 crosses daemons into the kernel, gate on the downstream state settling.
@@ -1728,7 +1933,8 @@ The critical chains:
 
 ```
 VLAN            -→  VLAN_MEMBER      -→  (interface must exist)
-VLAN            -→  VLAN_INTERFACE   -→  VRF (via vrf_name reference)
+VLAN            -→  VLAN_INTERFACE
+VRF             -→  VLAN_INTERFACE (via vrf_name reference)
 VRF             -→  BGP_GLOBALS      -→  BGP_NEIGHBOR  -→  BGP_NEIGHBOR_AF
 VRF             -→  INTERFACE (via vrf_name)
 VXLAN_TUNNEL    -→  VXLAN_EVPN_NVO   -→  VXLAN_TUNNEL_MAP
@@ -1789,10 +1995,8 @@ These latencies matter in two contexts:
    prerequisite. These are documented as RCAs with root causes and
    workarounds.
 
-**Within one delivery, write ordering is a compile-time property: config
-functions encode it in the slice they return. Across daemons it is not
-orderable at all — a dependency that crosses a daemon boundary needs a
-runtime gate that polls for the fact it is waiting on. Either way the wait
+**Within one delivery, write ordering is carried by the code and not by timing: config functions encode it in the slice they return. Across daemons it is not
+orderable at all — a dependency that crosses a daemon boundary needs a runtime gate that polls for the fact it is waiting on, or, where everything is written at once, a check afterward. Either way the wait
 is on a fact, never on a clock: no sleeps in the write path, and test
 suites verify settling by polling.**
 
@@ -1816,6 +2020,8 @@ Node records and why.
 
 ## 19. Unified Intent Model
 
+*Serves strategic point 7 (the network does not follow a specification change by itself) and strategic point 8 (the same pattern for the same class of problem).*
+
 CONFIG_DB entries are ephemeral explanations of what the device should
 do right now. They say nothing about who created them, why, or what
 else was created alongside them. An operator who returns six months
@@ -1825,22 +2031,22 @@ others, and which were edited by hand after the original apply. Without
 a record of what was intended, teardown is guesswork and drift
 detection is impossible.
 
-The intent record fills this gap. It is a composite of primitives,
-bound to a resource, with a state lifecycle. The resource might be an
+The intent record fills this gap. It records an operation — a primitive, or a
+composite of primitives — bound to a resource, with a state lifecycle. The resource might be an
 interface (service intent), a device (baseline intent), or a VRF (routing
 intent) — the record structure is the same. Operation identifies which
-composite was applied. Name references the spec that was consumed, if any.
-Params carry the resolved values that were actually written — the ground
-reality for teardown and reconstruction.
+operation was applied. Name references the spec that was consumed, if any.
+Params carry the values that are unique to this record. A value shared with other records belongs to its one authoritative
+source; a record also keeps a copy of the ones its opposite needs, as a
+safeguard for cleanup (§22).
 
 The resource is the unit of intent. The intent key is the resource
 — not the operation that created it. Multiple operations act on the
 same resource over its lifetime: creation writes the intent, deletion
-removes it, mutations in between evolve it. For containers with
-structurally subordinate children (§17), child mutations update the
-parent's intent — an ACL rule added to a table evolves the table's
-record. Forwarding domain members (§6, §17) carry their own intent
-on the interface — the container doesn't track them. The intent
+removes it, mutations in between evolve it. A member added to a container — a rule on a standalone ACL, a port in a
+PortChannel — has a record of its own that depends on the container's
+(§17); forwarding domain members (§6, §17) carry their own intent
+on the interface. Either way the container's own values do not track them; its record only lists the records that depend on it. The intent
 record captures the resource's current state — what should exist
 now — not a journal of operations. This keeps intent O(resources)
 per device (§23), not O(operations over time).
@@ -1851,30 +2057,32 @@ as the configuration it describes and ahead of it. Writing the receipt
 first means configuration never lands without a record that explains
 it — the direction that matters for recovery. The reverse can happen: a
 crash can leave a receipt whose entries were only partly written,
-because the entries go in one at a time. That needs no special
+when the entries go in one at a time (an incremental operation; a
+composite commits as one). That needs no special
 detection — on the next connect the projection is replayed from
 whatever records the device carries, the drift guard compares it
 against actual CONFIG_DB, and whatever a crash left half-written
-surfaces as ordinary divergence for reconcile to re-deliver. No zombie
+surfaces as ordinary divergence for reconcile to re-deliver (within the
+limits of the comparison, §5). No zombie
 detection, because the receipt is always there to replay from.
 
 There is no type discriminator field that says "this is a service intent"
 or "this is a VRF intent." The Operation field (e.g., `apply-service`,
-`configure-bgp`, `setup-evpn`) identifies the composite that was applied,
+`configure-bgp`, `setup-evpn`) identifies the operation that was applied,
 and the code path for that operation knows what Params to expect. Adding a
 new operation type requires no schema change to the intent record — only a
 new Operation value and the corresponding forward/reverse implementations.
 
-The Node intermediates all intent. On connect, the node loads existing
+The Node intermediates all intent. In actuated mode the node loads existing
 intent records from CONFIG_DB. Mutations (apply, remove, refresh) update
 the node's intent collection as part of the operation. In offline mode, intent records accumulate alongside projection entries.
 In actuated mode, the Node replays intents from the device's
 intent records to reconstruct the projection. This makes the
-Node the single point of intent truth for its device — whether offline,
-connected, or actuated.
+Node the one place in the system through which a device's intent is read
+and changed. The authority on what is deployed remains the device (§5).
 
-Rollback operates at the intent level, not the ChangeSet level. To roll
-back an operation, the orchestrator calls the domain-level reverse for that
+Going back operates at the intent level, not the ChangeSet level. To undo
+an operation, the orchestrator calls the domain-level reverse for that
 intent (RemoveService, UnbindQoS, etc.). Shared resources are handled by
 the same dependency-aware logic described in §15: the reverse operation
 scans actuated intents for remaining consumers before deleting shared
@@ -1883,67 +2091,77 @@ reason it has always been unsafe — it lacks the sharing context that only
 domain operations possess.
 
 The unified model recognizes that every managed resource deserves the same
-treatment: a persistent record of what was applied, surviving crashes,
-sufficient for both reversal and drift detection, bounded by
-infrastructure rather than time.
+treatment: a persistent record of its intent, surviving crashes,
+which serves reversal and, together with the specs, drift detection,
+bounded by infrastructure rather than time.
 
 ---
 
-## 20. On-Device Intent Is Sufficient for Reconstruction
+## 20. On-Device Intent, with the Specs, Reconstructs Expected State
+
+*Serves strategic point 7 (the network does not follow a specification change by itself).*
 
 The device carries enough intent to reconstruct its expected CONFIG_DB
 state. The intent table records which operations are applied to which
-resources, with all parameters needed for both teardown and
-reconstruction. Combined with current specs, the intent record tells you
-exactly what CONFIG_DB entries should exist. No external history, no
-journal replay, no off-device state needed.
+resources, with the values that are unique to each. Combined with the
+specs, the intent record tells you
+exactly what CONFIG_DB entries should exist. One qualification: a
+content-hashed object that a deployed service still uses is meant to stay
+as deployed even after its definition is edited, so for those objects
+expected state follows the object the record names, not the current
+definition — unless that object has been damaged, in which case reconcile
+brings it to the current definition (§25). Staying as deployed is not
+implemented yet (§25). No history of past operations, no
+journal replay and no separate state store is needed.
 
 This closes the gap between provisioning (topology-defined baseline)
 and the evolved device (post-provision operations). The topology
 provisioner calls the same methods on an offline Node (`SetupDevice`,
 `ApplyService`, etc.); exporting the projection yields the expected CONFIG_DB
-after provisioning. The intent records give you everything that happened
-since — each one carries enough information to replay the operation
-through the replay path and produce the incremental CONFIG_DB entries. Together, they reconstruct the full expected state at any point
-in the device's lifetime.
+after provisioning. The intent records the device carries cover what
+provisioning put there and everything applied since — each one carries, with what it refers to, enough information to replay the operation
+through the replay path and produce its CONFIG_DB entries. They
+reconstruct the full expected state at any point
+in the device's lifetime, without the topology file (the specs are still needed).
 
-The existing principle "intent records must be self-sufficient for reverse
-operations" (§15) extends here: **intent records must be self-sufficient for
-reconstruction of expected state.** Teardown is one consumer; drift
-detection is another. Same data, different purpose.
+The same records serve two consumers. Teardown is one; drift detection is
+another. The same records, different purpose. **The device's records, together
+with the specs they refer to, must be enough to reconstruct expected
+state** — with the one qualification above for a content-hashed object
+that is still in use.
 
-Self-sufficiency is a property of the recorded-intent **store**, not of each
-record read in isolation. A record carries what its own reverse needs; where
-that reverse depends on the current shape of a container the record belongs
-to — which members remain, how many consumers a shared resource still has —
-it reads that shape from sibling records in the same store. This stays
-self-sufficient: the store is the system's own recorded intent, and reaching
-sideways to a sibling record is not reaching outward to an external
-definition. The rule "a reverse never re-resolves definitions" (§15) is
-unchanged; what widens is *where in the store a reverse may read* — its own
-record, and the sibling records that establish the container's current shape.
+A record is not read in isolation. Where a reverse depends on the current
+shape of a container the record belongs to — which members remain, how many
+consumers a shared resource still has — it reads that shape from sibling
+records in the same store. For a value that belongs to a higher level, the
+general rule is that it is read at its one authoritative source (§22); a
+reverse reads the copy that the record keeps for cleanup. Reaching sideways to
+a sibling record, or upward to the source of a shared value, is not reaching
+outside: both are the system's own intent.
 
-This makes a specific demand on intent record design: every field needed to
-regenerate the expected CONFIG_DB entries must be stored in the intent record.
-When adding a new forward operation, ask not only "can the reverse find
-everything it needs in the intent record alone?" but also "can reconstruction
-regenerate the expected entries from the intent record alone?" If a future
-forward operation creates infrastructure that the intent record can't
-reconstruct, drift detection breaks silently — and there is no test
-that catches it until someone asks "why doesn't drift show this entry?"
+This makes a specific demand on intent record design: every value that is
+unique to a record must be stored in it, and every other value it needs
+must be reachable from it — at its authoritative source, or, for cleanup,
+through the copy the record keeps (§22). When adding a new forward
+operation, see §22, and ask not only "can the reverse find everything it
+needs?" but also "can reconstruction regenerate the expected entries?" If a future
+forward operation creates infrastructure that cannot be reconstructed that
+way, drift detection gives a wrong answer for it — which is why a round-trip check runs every operation, exports its record, replays it, and requires the same result.
 
 **The device carries its own intent — not as history, but as living
 records that evolve as operations are applied and removed.**
 
-**Right-sizing intent for reconstruction.** An intent record must
-contain everything needed to reproduce its resource's CONFIG_DB
-entries. For simple resources, the creation parameters suffice. For
-containers with structurally subordinate children (§17) — ACL rules,
-PortChannel members — the intent must include the current membership
-state. Without it, reconstruction produces an empty container and the
-diff shows false drift on a correctly configured device.
+**Right-sizing intent for reconstruction.** An intent record, with what
+it refers to, must be enough to reproduce its resource's CONFIG_DB
+entries. For simple resources, the creation parameters suffice. A
+container's members (§17) — the rules of a standalone ACL, PortChannel
+members — are reconstructed from their own records; the content of a
+content-hashed object is reconstructed today from the definition its record
+names (the intended exception for an edited definition is above). If either were missing, reconstruction would produce an empty
+container and the diff would show false drift on a correctly configured
+device.
 
-Forwarding domain membership is the opposite case. VLAN members and
+Forwarding domain membership works the same way. VLAN members and
 VRF interfaces carry their own intent (§6, §17), so the container's
 intent stays simple — just the container's own properties. Members
 are reconstructed from their own intents, not from the container's.
@@ -1955,8 +2173,8 @@ after it was applied — an orphaned intent. The tension between "the intent
 record is authority" and "reconstruct from current definitions" resolves in
 favor of the definitions: an orphaned intent is state with no backing
 definition — reconcilable drift, not a fatal inconsistency. Two rules follow.
-**Reconstruction tolerates it** — a replay step that fails *solely* because its
-definition no longer resolves is skipped, not fatal, so the managed object
+**Reconstruction tolerates it** — a replay step that fails because its
+definition no longer resolves, or because its preconditions no longer hold, is skipped, not fatal, so the managed object
 stays readable; one orphaned record must not break every read of it. The skip
 covers two cases — an intent whose definition no longer resolves, and one whose
 preconditions no longer hold on the current device (a policy recorded against a
@@ -1965,15 +2183,21 @@ other replay error still aborts, so reconstruction never silently swallows a rea
 fault. **The orphan
 surfaces as drift, and is deletable** — skipping leaves its state out of the
 reconstructed expectation, so it shows as drift against actual state; removing
-it needs no definition, because the reverse operation is self-sufficient from
-the intent record (§15). A record actuated on the device but missing from the
+it needs no definition, because reconcile removes what the device holds, in
+the tables the system owns, that is not expected. (Today the record's own opposite cannot run for an
+orphan, §22.) A record actuated on the device but missing from the
 definitions should be deletable: reconcile removes its state and the stale
 record. Deleting an orphaned intent is the correct reconcile outcome, not a
-refusal to read.
+refusal to read. This is the way out in a setting where specs are not tightly governed,
+such as a lab. The record's own copy is meant to let its opposite clean up
+as well; today it does not (§22). Where the definition was removed by
+mistake, putting it back is the other way out (§21).
 
 ---
 
-## 21. Reconstruct, Don't Record
+## 21. Expected State Is Derived — No Journal on the Device
+
+*Serves strategic point 7 (the network does not follow a specification change by itself) and strategic point 8 (the same pattern for the same class of problem).*
 
 §11 through §18 govern the lifecycle of a single operation: build a
 ChangeSet, preview it, validate it, apply it, verify it, reverse it.
@@ -1982,7 +2206,7 @@ lifetime: "does this device match what I intended?" This principle
 answers that question without introducing an append-only journal or any
 mechanism that grows with time.
 
-The question "what should this device look like?" is always answerable
+The question "what should this device look like?" is answerable
 from three persistent inputs: specs (on disk), node spec (on disk),
 and intent records (in CONFIG_DB). Reconstructing expected state from
 these inputs — by creating an offline Node from specs and intents,
@@ -1996,7 +2220,12 @@ against the projection.
 A journal is a second copy of information that already exists in a more
 authoritative form. Specs change; the journal doesn't know. Profiles
 change; the journal doesn't know. The reconstruction approach uses
-current specs by definition — there is no stale copy to diverge.
+current specs by definition — there is no stale copy to diverge. The one
+thing meant to follow the device and not the current spec is a
+content-hashed object that is still in use (§20). A deployed
+spec is not meant to change, apart from the content of content-hashed
+objects (§25); when one does, reconstruction shows it, and the system
+resists further change.
 
 This principle extends §14 (verify writes, observe the rest) from
 immediate to historical. The system can verify the cumulative effect of
@@ -2023,16 +2252,24 @@ The answer depends on where the surgical fix lives. A surgical remediator
 outside reconcile is a second write path. It would construct CONFIG_DB
 entries outside the Node's operation pipeline — without ChangeSet tracking,
 without schema validation, without precondition checks, without intent
-recording. It would bypass the one-code-path thesis to fix a problem that
-the one-code-path thesis detected. The cure would undermine the diagnostic.
+recording. It would bypass the one-code-path design to fix a problem that
+the one-code-path design detected. The cure would undermine the diagnostic.
 
-Drift remediation is reconcile: rebuild the projection from intent
+For a device that has drifted from its own records, remediation is
+reconcile: rebuild the projection from intent
 replay (§1), deliver it (§10), verify it landed (§14). The same code path that detected the drift produces the fix. No
 second system.
 
-Reconcile supports two modes. Full mode overwrites the device's CONFIG_DB
-from the projection wholesale (a config reload followed by a complete
-rewrite); every subscribing daemon tears down and rebuilds internal state
+The way back depends on the form of the drift. A device that no longer
+holds what its own records say is reconciled. A deployed spec that was
+changed, other than in the content of a content-hashed object (§25), is put
+back to what it was; reconciling a device first would apply the unintended
+value to it. The same holds for a deployed definition that
+was removed by mistake: it is put back.
+
+Reconcile supports two modes. Full mode rewrites everything the system owns in the device's CONFIG_DB
+from the projection (a config reload followed by a complete
+rewrite of those tables); every subscribing daemon tears down and rebuilds internal state
 for every entry it watches, whether drifted or not. Delta mode patches only
 the entries drift detection flagged, without a config reload. Delta mode is
 the surgical fix — targeted writes, but through the same operation, and the
@@ -2043,36 +2280,70 @@ not one that writes fewer entries.
 
 ---
 
-## 22. Dual-Purpose Intent — User Params and Resolved Params
+## 22. What a Record Holds — Its Own Values, and References Upward
 
-Each intent record stores two kinds of parameters:
+*Serves strategic point 7 (the network does not follow a specification change by itself).*
+
+*Established practice: the single source of truth* — a value is held once, where it is authoritative, and referred to from elsewhere. The cleanup copy is a deliberate denormalization, and the section says why it is made. **Narrower here:** what is authoritative depends on the level — what is deployed on a node is held on the device, definitions are held in the specs — and the cleanup copy is the one deliberate exception, kept as a safeguard and never as the authority.
+
+Information has a hierarchy: network, zone, node, shared object on a node,
+interface, service at an interface. A value is held once, at the level
+where it is unique, and everything below refers upward.
+
+- A value that is unique to one record is recorded in it. A value an
+  operator gives directly to a primitive is recorded there.
+- A value that several records rely on — a shared filter, a device's AS
+  number, a VPN's VNI — is taken from the one source that is authoritative
+  for all of them. A record written on behalf of a composite carries a
+  reference upward for any value that came from a higher level.
+- What is deployed on a node and below it is held on the device as records.
+  Definitions — the network's, a zone's and the node's own — are held in
+  the specs.
+
+Copying a shared value into every record that uses it creates as many
+truths as there are copies. Whoever needs the value — the system when it
+renders, or a GUI showing what is deployed — follows the reference to its
+source. Looking upward is the general rule.
+
+### The safeguard for cleanup: user params and resolved params
+
+Cleanup is the one deliberate exception. It is a delicate matter: an
+opposite must be able to undo its operation even where the editing of specs
+is not tightly governed, as in a lab. So a record keeps a local copy of the
+higher-level values its opposite needs. The copy is a safeguard for
+cleanup; it is not a second authority for the value.
+
+Each intent record therefore stores two kinds of parameters:
 
 - **User params**: what the operator requested. Service name, IP address,
   peer AS. These are the inputs to the operation.
 - **Resolved params**: what was derived from specs and written to the
-  config database. VNI values, VLAN IDs, policy names with content
-  hashes. These are values the operator didn't specify but that the
+  config database. VNI values, a VLAN ID that comes from a definition, policy names with
+  content hashes. These are values the operator didn't specify but that the
   operation computed.
 
-The record is the union. The two purposes read different fields:
+The record is the union. The two purposes mostly read different fields:
 
 **Snapshot** (§21) extracts user params only. Replay re-derives resolved
-values from current specs. This is what §21 demands: derive expected
+values from current specs. (The name of a content-hashed object that is
+still in use is meant to be the exception, §20; today it is re-derived like
+the rest.) This is what §21 demands: derive expected
 state from authoritative sources, not from a frozen copy.
 
-**Teardown** (§20) reads resolved params rather than re-resolving specs.
-The guarantee that buys is narrower than it appears, and the difference
-matters: teardown needs no resolver, so it survives a definition being
-**deleted**. It does not see what was applied. Reconstruction rewrites a
-record's resolved params from the definitions as they read at that
-moment, so a definition that **changed** is reflected in the record, and
-the device's older state surfaces as drift for remediation rather than
-being handled by teardown.
+**Teardown** reads resolved params rather than re-resolving specs.
+Needing no resolver is what is meant to let it undo its operation whether
+the definition has since been edited or removed. Today it does neither (see
+the limits at the end of this section): reconstruction rewrites a record's
+resolved params from the definitions as they read at that moment, so a
+definition that **changed** is reflected in the record, and the device's
+older state surfaces as drift for remediation rather than being handled by
+teardown.
 
 If you snapshot resolved params, you bake in stale values — §21 breaks.
 If teardown re-resolves definitions, it fails outright the moment one is
-gone, exactly when teardown is what the operator needs — §20 breaks. The
-union satisfies both because the two consumers read orthogonal fields.
+gone, exactly when teardown is what the operator needs. The
+union is meant to satisfy both: replay reads the user params and teardown
+reads the resolved params.
 
 When adding a new operation, ask two questions:
 1. "Which params does the operator specify?" → user params, Snapshot
@@ -2081,14 +2352,32 @@ When adding a new operation, ask two questions:
    params, teardown reads them.
 
 **Container membership fields** — ACL rules, PortChannel members —
-are user params. The operator chose them explicitly; they are not
-derived from spec resolution. Snapshot emits them because there is
-no spec to re-derive them from. Teardown reads them for
-reconstruction but also scans the projection for actual members.
+are user params when the operator added them directly; they are then not
+derived from spec resolution. (The rules of a service's filter come from
+the filter definition.) Snapshot emits them because there is
+no spec to re-derive them from. Each such rule and member has an intent record of its own, depending on its
+container's record (§17), and teardown finds them there.
+
+Many of the resolved params are copies of values that belong to a higher
+level — a VPN's VNI, for example. They are the safeguard for cleanup, and
+the record is not the authority for those values. Two limits today.
+Reconstruction replays each forward operation, which looks the value up
+again and rewrites the copy, so after a definition is edited the copy no
+longer holds the value that was deployed. And when a definition is missing,
+its record is skipped during reconstruction and left out of the working
+set, so its opposite cannot run; what the device still holds for it shows
+as drift and is removed by reconcile. The copy therefore does not yet act
+as the safeguard described above. The name of a content-hashed object is
+a different case: the record is meant to be the authority for which object
+a service was deployed with (§25).
 
 ---
 
 ## 23. Bounded Device Footprint
+
+*Serves strategic point 7 (the network does not follow a specification change by itself).*
+
+*Established practice, applied: keeping current state, not a log, with bounded storage* — a store holds what is true now and its size follows what exists, not how much has happened. That is the broader practice; the section is its application to what the system keeps on a device. **Narrower here:** nothing about past operations is kept on the device at all — no history table, no journal, no undo log.
 
 Every system-owned record in CONFIG_DB must have a cost proportional
 to the device's physical infrastructure (ports, interfaces, VLANs) or
@@ -2101,12 +2390,13 @@ growth degrades device operations for data that no SONiC daemon will
 ever consume.
 
 The intent record is O(resources) per device — one per managed resource
-(interface, VRF, overlay), and it captures current state, not a journal:
+(a VRF, an overlay, each layer of an interface), and it captures current state, not a journal:
 re-applying a resource updates its one record in place rather than
 appending, so the footprint tracks the infrastructure, never the
-operation count. A bounded rollback history would follow the same rule —
-a fixed cap, not a number that climbs with operations — but is not
-written today; a reserved, drift-excluded table awaits it.
+operation count. Today no history of operations is kept on the device, and none is meant
+to be. Going back to an earlier
+state is a roll forward built from opposites and owned by the orchestrator
+that drives it (§15).
 
 This principle killed the append-only journal design: after seven years
 of operations, CONFIG_DB would be dominated by thousands of history
@@ -2118,14 +2408,14 @@ logging or an external store. CONFIG_DB is for intent.
 
 When adding a new system-owned CONFIG_DB table, ask: **"does the entry
 count grow with time or with infrastructure?"** If the answer is time,
-either cap it with a fixed bound (rolling history) or move it out of
+either cap it with a fixed bound or move it out of
 CONFIG_DB entirely.
 
 ---
 
 # VI. Shared Objects and Policy
 
-Parts I–V treat each operation as self-contained: one ChangeSet, one
+Parts I–V mostly treat each operation on its own: one ChangeSet, one
 interface, one service. But CONFIG_DB resources are not always
 self-contained. ACLs, route maps, prefix sets, and peer groups are
 shared — created by one operation, consumed by many, and dangerous to
@@ -2134,9 +2424,13 @@ how shared objects coexist with independent lifecycles.
 
 ## 24. Policy vs Infrastructure — Shared Objects Have Independent Lifecycles
 
+*Serves the rule "a shared object lives as long as it has users" and strategic point 8 (the same pattern for the same class of problem).*
+
+*Established practice: reference counting* — a shared object lives while anything refers to it and goes with its last user. The section applies it to the objects a service creates, counting users from the intent records. **Narrower here:** no count is stored anywhere. The users of a shared object are worked out from the intent records each time the question is asked.
+
 Some CONFIG_DB entries exist for a single interface and die with it.
-Others are shared across the network and must outlive any individual
-consumer. These are fundamentally different objects with fundamentally
+Others are shared by several interfaces on a device and must outlive any
+individual consumer. These are fundamentally different objects with fundamentally
 different lifecycles, and conflating them — as most config automation
 systems do — forces a choice between two failure modes: premature
 deletion (removing an ACL that another interface still needs) or
@@ -2152,7 +2446,8 @@ regardless of how any individual object is stored.
 
 Apply a transit service to Ethernet0 and two different things come into
 being. The routing table, the ACL and the QoS policy are created because
-the network needs them, and they will outlive Ethernet0. What belongs to
+the network needs them, and they can outlive Ethernet0: they stay for as
+long as anything uses them. What belongs to
 Ethernet0 is smaller: an address, a binding to that routing table, a
 place in the ACL's port list, a queue map on the port, a neighbour of its
 own. Apply the same service to nine more ports and the first set is not
@@ -2169,21 +2464,24 @@ is live traffic's problem too.
 
 | | Build the new version, switch members to it | Change it where it stands |
 |---|---|---|
-| **Policy** | an ACL, a route map, a prefix set | a QoS policy |
+| **Policy** | a service's filter ACL, a route map, a prefix set | a standalone ACL, rule by rule through the primitives (a QoS policy keeps a stable name, and is not edited while deployed) |
 | **Infrastructure** | — none today | the routing table, its BGP peer group |
 
 Which way to go depends on what those partial states cost. A filter's
 terms are evaluated as a set, so a partial set is a rule nobody wrote:
 traffic admitted that should be blocked, or blocked that should pass.
-That is expensive enough that filters are always built and switched —
+That is expensive enough that a service's filter is meant to be built and switched (§25 gives today's order) —
 which needs a name that tells one version from the next, so the name is
 derived from the content. A QoS policy is made of parts too, but its
 partial states misqueue rather than misadmit; nothing is permitted or
-denied that shouldn't be, so it changes where it stands under a stable
-name. Infrastructure's parts stand alone — a second neighbour does not
+denied that shouldn't be, so it has not been given a content-derived name.
+It keeps a stable name, and for now it follows the general rule for a
+deployed definition (§7): it is not edited while in use — the service is
+removed first, or a new policy is defined and the ports are moved to it.
+It can be made changeable per service instance later if the need arises. Infrastructure's parts stand alone — a second neighbour does not
 invalidate the first — and moving an interface into a freshly built
 routing table would rebuild every adjacency it had, which costs more
-than the edit avoids. §25 weighs this.
+than the edit avoids.
 
 **Membership is derived, not stored twice.** Which interfaces reference a
 shared object is computed from the intent records; CONFIG_DB is where
@@ -2200,6 +2498,10 @@ of every create and every delete.
 
 ## 25. Content-Hashed Naming — Version Shared Objects by What They Write
 
+*Serves strategic point 8 (the same pattern for the same class of problem).*
+
+*Established practice: content addressing, with make-before-break for the switch-over* — an object is named by what it contains, so a change of content is a new object, built before the old one is released. The section applies it to a service's filter. **Narrower here:** it is used for a service's filter and only there. It is not a general store, not a way to remove duplicates, and not to be extended to another kind of object without a decision — QoS policies are left out, and route policies are still being worked out.
+
 A filter with forty terms is protecting a customer edge. Someone widens
 one prefix in the spec. Rewriting that filter in place is not one act:
 each term removed and re-added is a change the dataplane picks up on its
@@ -2211,12 +2513,21 @@ rule that is enforced while it is.
 
 So a change of content produces a new object rather than an edit to the
 one in use: the complete replacement is built, members move to it, and
-the original is removed. What the naming makes possible is a transition
+the original is removed once nothing uses it. What the naming makes possible is a transition
 in which no half-written rule is ever in force. Whether a given delivery
 path takes that option is a separate matter — one that removes the
 superseded object before installing its replacement reopens the window
-this exists to close, which is the argument §48 makes for a single row,
+this exists to close, which is the argument §43 makes for a single row,
 at the scale of a rule.
+
+There is a second reason, and it decides how a change is rolled out. A
+shared definition such as a filter changes often, and it should not force
+every service that uses it to change at once. A new service takes the
+definition as it stands. A service that is already deployed keeps the
+object it was deployed with, and is refreshed on a timeline that suits its
+users. Old and new therefore exist side by side for as long as any deployed
+service still uses the old one: a deployed object stays true to its content
+until the service that uses it is refreshed.
 
 Two versions cannot share a name, so the name carries a hash of the
 content it was built from:
@@ -2229,7 +2540,8 @@ PREFIX_SET|RFC1918_5F2A8B3E|10
 
 The hash is computed from the **generated CONFIG_DB fields** — the
 key-value pairs that would be written to Redis — not from the spec
-definition: sorted keys, sorted entries, SHA256, first four bytes as
+definition, and not from the list of members, which changes as interfaces
+join and leave: sorted keys, sorted entries, SHA256, first four bytes as
 uppercase hex. A future version that adds a field produces a different
 hash, which is correct, because new fields are new content. There is no
 canonical form to maintain alongside the spec and no version number to
@@ -2239,10 +2551,9 @@ write?
 Three things follow. A change of content surfaces as a change of name,
 visible at the key rather than buried in a field. The forward path that
 creates an object and the reverse path that removes it agree on which
-object they mean without ever coordinating. And the hash is
-deterministic, so an unchanged spec yields an unchanged name — a refresh
-is a no-op for that object — while restoring a spec restores its name, so
-a revert costs nothing and needs no record of what was there before.
+object they mean through the recorded name. And the hash is
+deterministic, so an unchanged spec yields an unchanged name — a refresh leaves that object's name as it was — while restoring a spec restores its name, so
+a revert needs no record of what was there before.
 
 When these objects reference each other the hashes cascade bottom-up. A
 prefix set is hashed first; a route map that references it incorporates
@@ -2254,27 +2565,54 @@ update, not a new name.
 Where the hash sits inside the name is a readability choice, not a
 correctness one. Removal never searches for these objects: the forward
 path hands back each name it generated, the operation's intent record
-keeps them, and teardown deletes exactly those names. Any layout works —
+keeps them, and teardown deletes exactly those names once no other
+service uses them (§24). Any layout works —
 pick the one that sorts usefully for whoever has to read the store.
 
-The superseded object goes with the change that replaced it. Leaving it
+The superseded object goes when the last service that uses it has been
+refreshed or removed. Leaving it after that
 would make footprint grow with the number of edits rather than with the
 network (§23), and a content-derived name is what makes it unambiguously
 the one to remove.
 
-Refreshing a service after a spec edit leaves the old-hash objects
-behind — nothing points at them, but nothing has deleted them either. The
+Refreshing a service after a spec edit can leave old-hash objects
+behind — once no service uses them, nothing points at them, but nothing
+has deleted them either. The
 refresh compares two lists: the names the service recorded before the
-change, and the names it records after. The difference is what to delete.
-No search is needed, because the record of what was created is the record
-of what to remove.
+change, and the names it records after. The difference is the set of candidates
+to delete, and each is deleted once no other service still uses it (§24).
+No search is needed to find the candidates, because the record of what was
+created is the record of what to consider.
+
+A content-derived name also lets a deployed object be checked by itself.
+Recompute the hash from the object's contents; if it no longer matches the
+hash in the object's name, the object has been damaged and the device has
+drifted. The reconcile that follows brings the object to what the spec says
+now.
+
+**State today.** Leaving deployed content-hashed objects and their bindings
+as they are after a spec edit is not yet implemented. The name is derived
+again from the current definition on every reconstruction, so an edit moves
+the expectation for every service at once, and the device reads as drifted
+until it is reconciled. A refresh today removes and then re-applies; it does not build the
+replacement before the original goes. The hash check is not implemented either; damage
+to an object is found today by comparing its rows with the expected ones.
+And because the names a record keeps are rewritten along with the
+definition, the comparison of names before and after a refresh can find no
+difference after an edit, so the clean-up described above can leave a
+superseded object behind. A route policy is attached through its service's
+peer group, which is changed where it stands (§26), so today a change of
+route policy reaches every member of that peer group together. How a
+route-policy change should be rolled out is still being worked out: a
+filter has only a local effect, whereas a route policy can have a
+network-wide effect, which makes it a network design problem.
 
 This applies only where the name is ours to choose. A row the platform
 keys for us — device metadata, a global setting, a per-interface instance
-keyed by its interface — has no second version to build, so a change to
-it is always a change in place.
+keyed by its interface — has no second version to build: it is changed where it stands, or removed
+and re-added (§43).
 
-The same split decides removal. Where the system chose the name, nothing
+The same split decides removal. Where the name is derived from content, nothing
 can guess it back, so the forward records what it generated and teardown
 deletes exactly those names; where the platform keys the row, the name is
 derivable and teardown enumerates the space instead of remembering it.
@@ -2283,6 +2621,10 @@ derivable and teardown enumerates the space instead of remembering it.
 ---
 
 ## 26. BGP Peer Groups — The Protocol's Native Sharing Mechanism
+
+*Serves strategic point 3 (the promise) and the rule "a shared object lives as long as it has users".*
+
+*Established practice: the BGP peer group* — the protocol's own mechanism for sharing settings among neighbours. Nothing here is original; the section says where the system uses it and where it does not. **Narrower here:** only a service's neighbours use a peer group. Underlay peers do not.
 
 When ten interfaces use the same transit service with BGP routing and
 the route map changes, the naive approach writes ten `BGP_NEIGHBOR_AF`
@@ -2295,12 +2637,13 @@ new one.
 BGP already solved this problem. Peer groups are the protocol's native
 template inheritance mechanism. The system creates a `BGP_PEER_GROUP`
 named after the service; neighbors reference it; shared attributes
-(route maps, admin status) live on `BGP_PEER_GROUP_AF`:
+(route maps, admin status) live on the peer group and its address-family
+rows:
 
 ```
 BGP_PEER_GROUP|TRANSIT                  → { admin_status: up }
 BGP_PEER_GROUP_AF|TRANSIT|ipv4_unicast  → { route_map_in: ..., route_map_out: ... }
-BGP_NEIGHBOR|default|10.1.0.1           → { peer_group: TRANSIT, asn: 65002 }
+BGP_NEIGHBOR|default|10.1.0.1           → { peer_group_name: TRANSIT, asn: 65002 }
 ```
 
 When a route map hash changes, one update to the peer group AF
@@ -2327,6 +2670,10 @@ that the architecture is a property of the code, not an intention
 documented above it.
 
 ## 27. Single Owner Per Data Object
+
+*Serves strategic point 5 (one implementation per primitive) and strategic point 2 (newtron is a platform, not a workflow application).*
+
+*Established practice: the single-writer principle* — every piece of data has exactly one writer. The section applies it to CONFIG_DB tables, spec files and each engine's runtime state. **Narrower here:** this is about which code, and which engine, may write a thing. It is not a lock and does not arbitrate between two writers at run time.
 
 The ChangeSet (§11) is the single representation of what an operation
 does. That guarantee breaks if two files construct entries for the same
@@ -2381,6 +2728,10 @@ beside them.
 
 ## 28. File-Level Feature Cohesion
 
+*Serves strategic point 5 (one implementation per primitive).*
+
+*Established practice: package by feature* — code is grouped by what it does for the user, not by technical layer. The section applies it file by file. **Narrower here:** it governs where code is put, file by file. It says nothing about how the code inside is designed.
+
 §27 names the owner of a data object. This principle widens the rule to
 the feature surrounding it — reads, helpers, types, existence checks.
 All code for a feature belongs in one module. `GetVLAN` and `VLANInfo`
@@ -2390,35 +2741,35 @@ Four module roles enforce the boundary:
 
 - **Delivery module** = delivery mechanics only (§10). No CONFIG_DB
   table or key format knowledge.
-- **Provisioning module** = provisioning orchestration (§1). Calls
-  config functions but never constructs CONFIG_DB keys inline.
+- **Provisioning module** = provisioning orchestration (§1). Calls the node's operations and never constructs CONFIG_DB keys inline.
 - **Each table-owner module** = sole owner of its feature.
 - **Service translation module** = service-to-entries translation.
   Calls config functions from the table owners and merges their output.
 
 **If you want to understand a feature, read one module. If you want to
-change a table format, change one module.**
+change a table format, change one module and the table's schema entry
+(§13).**
 
 ---
 
 ## 29. Pure Config Functions — Separate Generation from Orchestration
 
+*Serves strategic point 6 (build and change are two sides of one coin).*
+
+*Established practice: pure functions — a functional core with an imperative shell* — the part that computes has no side effects and the part that acts holds no logic. The section applies it to the functions that build CONFIG_DB entries. **Narrower here:** it covers the functions that build entries, and only those. Operations read the node, write records and are not pure.
+
 The offline Node (§1) works because entry construction has no side
 effects. If a config function opened connections or checked
-preconditions, it couldn't run offline — and the one-code-path thesis
+preconditions, it couldn't run offline — and the one-code-path design
 would break. Purity is not a style preference; it is what makes
 offline mode possible.
 
-Config functions take identity parameters and CONFIG_DB state, return
-a list of entries, and do nothing else. Three forms:
-
-- **Package-level functions** for stateless construction:
-  `createVlanConfig(vlanID, ...)`, `createVrfConfig(vrfName)`.
-- **Node methods** for config-scanning teardown that must read the
-  correct device's state (§31): `n.destroyVlanConfig(vlanID)`,
-  `n.unbindIpvpnConfig(vrfName)`.
-- **Interface methods** for tables where the interface is the subject
-  (§30): `i.bindVrf(vrfName)`, `i.assignIpAddress(ipAddr)`.
+Config functions take identity parameters and the values to write, return
+a list of entries, and do nothing else. They are stateless: the function that builds a VLAN's entries takes the VLAN
+ID and its options, and the one that tears a VRF down takes the VRF's name
+and the values to remove. A config function does not read the node. What a
+teardown needs from the node's intent records is read by the operation that
+calls it — a method on the Node or the Interface (§30, §31) — and passed in.
 
 Operations call these functions and wrap the result:
 
@@ -2430,8 +2781,7 @@ function Node.CreateVLAN(vlanID, ...):
     )
 ```
 
-The same config function is called by connected operations, the offline
-topology provisioner, and delete operations. Change the table
+The same config function is reached by connected operations and by provisioning through those same operations; a delete operation reaches the paired function. Change the table
 format once; all paths update — because there is only one path.
 
 **Generate entries in pure functions; orchestrate them in operations.**
@@ -2439,6 +2789,10 @@ format once; all paths update — because there is only one path.
 ---
 
 ## 30. Respect Abstraction Boundaries
+
+*Serves strategic point 4 (nodes and interfaces) and strategic point 5 (one implementation per primitive).*
+
+*Established practice, applied: encapsulation* — an object's data is reached through the object's own operations. That is the broader practice; the section is its application to the Node and the Interface. **Narrower here:** where an operation's subject is a container (a PortChannel and its members), the container is the object, not the member interface (§6).
 
 §6 says the Interface is the point of service. This principle says
 callers must use it. A caller that bypasses Interface to pass an
@@ -2448,8 +2802,8 @@ guarantees, and the path around it, which carries none. The second
 path works until the edge case the abstraction was designed to prevent.
 
 **Rule 1: If an operation is scoped to an interface, it is a method on
-Interface.** `i.bindVrf(vrfName)` not `interfaceVRFConfig(intfName,
-vrfName)`. Exception: container membership (PortChannel members, ACL
+Interface.** Binding a QoS policy is `iface.BindQoS(policy)`, not a node-level
+function that takes the interface's name. Exception: container membership (PortChannel members, ACL
 rules) where the container is the subject. VLAN membership is handled
 by `configure-interface` — the interface is the subject (§6).
 
@@ -2457,8 +2811,9 @@ by `configure-interface` — the interface is the subject (§6).
 object provides its own identity; callers express intent, not identity.
 
 **Rule 3: Node convenience methods delegate, not duplicate.**
-`Node.BindQoS(intfName, ...)` resolves a name to an Interface and
-calls `iface.BindQoS(...)`. It never re-implements the operation.
+A wrapper that is handed an interface by name resolves the name and calls
+that interface's own operation — the public API's `BindQoS` does exactly
+this. It never re-implements the operation.
 
 **If an object knows its own identity, callers must not re-supply it.**
 
@@ -2466,27 +2821,33 @@ calls `iface.BindQoS(...)`. It never re-implements the operation.
 
 ## 31. Node as Device Isolation Boundary
 
+*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+
+*Established practice, applied: encapsulation of state, with no shared mutable state* — each instance owns its state and nothing reaches it from outside. That is the broader practice; the section is its application to one Node per device. **Narrower here:** isolation is per device. Work that spans devices is not brought inside to coordinate it; it belongs to the orchestrator above (§8).
+
 The Node (§1) is not just the unit of intent — it is the unit of
-isolation. Every Node instance owns its own `configDB`, Redis
-connection, interface map, and resolved specs. Config-scanning
-functions are Node methods, not free functions that take a database
-handle — so `n.destroyVrfConfig()` *always* scans the correct device.
-A free function requires the caller to pass the right `configDB`; a
-Node method makes the wrong device structurally impossible.
+isolation. Every Node instance owns its own `configDB`, its Redis
+connection when it has one, its interface map, and its resolved specs. Every operation is a
+method on a Node or on an Interface that belongs to one, and works only on
+that node's records and projection — so deleting a VRF *always* works from the correct
+device. A free function that took a database handle would require the
+caller to pass the right one; a method makes the wrong device structurally
+impossible.
 
 ```
 iface1 = node1.GetInterface("Ethernet0")  // switch1's Ethernet0
 iface2 = node2.GetInterface("Ethernet0")  // switch2's Ethernet0
 
-cs1 = iface1.ApplyService("transit", opts)  // scans switch1's configDB
-cs2 = iface2.ApplyService("transit", opts)  // scans switch2's configDB
+cs1 = iface1.ApplyService("transit", opts)  // works on switch1's node
+cs2 = iface2.ApplyService("transit", opts)  // works on switch2's node
 ```
 
 No shared mutable state crosses the Node boundary. A multi-device
-orchestrator is purely an iteration concern — loop over Nodes, call
-self-contained methods on each.
+orchestrator calls the API for each
+device, and each call is self-contained.
 
-**Every device-scoped operation is a Node method. Cross-device
+**Every device-scoped operation is a method of that device's Node or of one
+of its Interfaces. Cross-device
 coordination belongs in the orchestrator, not in the Node.**
 
 ### The device is its own lock coordinator
@@ -2499,7 +2860,7 @@ lock manager and target device.
 
 STATE_DB is the right home — locks are operational state, not
 configuration. A rebooted device has no active sessions; its locks
-should not survive the reboot. CONFIG_DB persists across reboots;
+should not survive the reboot. CONFIG_DB, once saved, persists across reboots;
 STATE_DB does not.
 
 This follows directly from single-device scope (§8). Each device is
@@ -2512,35 +2873,42 @@ mirrors the operational topology: per-device, not centralized.
 
 ## 32. Verb-First, Domain-Intent Naming
 
-Symmetric operations (§15) require that every forward action has a
-reverse. If functions are named after infrastructure
-(`interfaceBaseConfig`, `vlanSubEntry`), the forward/reverse
-relationship is invisible — you can't tell from the name whether
-`interfaceBaseConfig(intfName, nil)` creates, deletes, or modifies.
-Domain-intent naming makes the symmetry legible:
-`i.bindVrf` / `i.unbindVrf`, `createVlanConfig` / `deleteVlanConfig`,
-`enableArpSuppression` / `disableArpSuppression`.
+*Serves strategic point 9 (all change moves forward).*
+
+§15 requires that a forward action has an
+opposite, the device baseline excepted. If functions are named after infrastructure
+(a name built from a table and the word "entry" or "base config"), the
+forward/reverse relationship is invisible — you can't tell from the name
+whether the function creates, deletes, or modifies.
+Domain-intent naming makes the symmetry legible: the functions that build
+and remove a VLAN's entries are `createVlanConfig` / `deleteVlanConfig`,
+matching the operations `create-vlan` / `delete-vlan`.
 
 **Verbs come first.** The verb vocabulary maps to operational symmetry:
 `create`/`delete` for entities, `destroy` for cascading teardown,
 `enable`/`disable` for behaviors, `bind`/`unbind` for relationships,
 `assign`/`unassign` for values, `generate` for composite production.
-Noun-only names are reserved for types and constructors.
+Noun-only names are reserved for types, constructors and the exceptions
+listed below.
 
 **Not every verb has a paired reverse — a class of them guarantees a state rather
 than creating a thing.** `setup` is already in this class (its
-remediation is reconcile, §16); `ensure` is another member of it, naming an
+remediation is a rebuild, §16) — it does write a record, and is here
+because the baseline is foundational and replaced as a whole, not because
+nothing is created; `ensure` is another member of it, naming an
 idempotent guarantee of a mode or state that is not a discrete created record — its
 reverse, if any, is reconcile or another state-`ensure`, never a `de-ensure`. The two
 classes give a diagnostic to apply *at naming time*: **if the thing you are naming
-creates a resource or a record, you can name its reverse (`delete`/`destroy`) — so it
-is `create`, not a state verb.** Reaching for a reverseless verb on something that
-creates a record hides a real create/destroy pair and the symmetry (§15) with it. The
-inability to name a clean reverse marks a state verb; the ability to name one marks a
-create.
+creates a resource or a record, you can name its reverse — so it takes one of the
+paired verbs of §16 (`create`/`delete`, `bind`/`unbind`, `add`/`remove`, …), not a
+state verb.** Reaching for a reverseless verb on something that
+creates a record hides a real forward/reverse pair and the symmetry (§15) with it. The
+inability to name a clean reverse marks a state verb. The one exception is
+the baseline, as above.
 
-**Exceptions.** Three categories of identifier may stay noun-form
-without a verb prefix:
+**Exceptions.** Four categories of identifier may stay noun-form
+without a verb prefix (the fourth: a function whose only job is to build a
+key or a name from its arguments):
 
 1. **Types and constructors.** Type names are the substantive content;
    constructors take the form `NewT` per Go's idiom (`NewServer`,
@@ -2559,18 +2927,26 @@ without a verb prefix:
 Action functions — anything that mutates state, performs I/O, or
 makes a decision — get verbs always, no exceptions.
 
-**Names describe domain intent.** `i.bindVrf(vrfName)` — a network
-engineer understands it without knowing CONFIG_DB table names.
-`interfaceBaseConfig(intfName, map{"vrf_name": vrfName})`
-describes what it does to the database, not what it means.
+**Names describe domain intent.** A name that says "bind this interface to
+a VRF" is understood by a network engineer without knowing CONFIG_DB
+table names. A name that says "write the interface's base entry with a
+`vrf_name` field" describes what is done to the database, not what it
+means.
 
 ---
 
 ## 33. Public API Boundary — Types Express Intent, Not Implementation
 
+*Serves strategic point 2 (newtron is a platform, not a workflow application).*
+
+*Established practice, applied: information hiding behind a facade* — consumers depend on a small stable surface and not on what is behind it. That is the broader practice; the section is its application to the public API package. **Narrower here:** the surface is the public API package and its HTTP form. It is not a compatibility layer, and it keeps nothing alive for older callers (§38).
+
 The public API package is the boundary. The node package, network
-package, and device layer are internal. All external consumers — the automation CLI,
-orchestrators, the HTTP server — import only the public API.
+package, and device layer are internal. External consumers — the automation CLI,
+orchestrators, the HTTP server — are meant to import nothing from those
+internal packages: they use the public API's types. The server calls the
+public API; the others reach it over HTTP (§8). (State today: the HTTP server, the HTTP client and the test
+orchestrator each import a few names from the internal packages.)
 
 This boundary exists because the ChangeSet (§11), the Node (§1), and
 the device layer (§4) must be free to evolve without breaking
@@ -2588,10 +2964,10 @@ Five rules:
 
 1. **Orchestrators are API consumers, not insiders.** Extend the API;
    don't bypass it.
-2. **Operations accept names; the API resolves specs internally.**
-3. **Verification tokens are opaque.** `WriteResult` flows as a
-   handle. Callers never inspect internal state.
-4. **Write results report outcomes, not internals.**
+2. **Operations accept names for definitions, and values an operator gives
+   directly; the API resolves specs internally.**
+3. **Callers never reach into internal state.**
+4. **Write results report outcomes in typed form (§41), not internals.**
 5. **Public types are domain types, not wrappers.**
 
 The boundary applies uniformly. Every type that crosses it gets a
@@ -2604,6 +2980,10 @@ structure must already be in place when they do.
 ---
 
 ## 34. Structural Guardrails
+
+*Serves strategic point 5 (one implementation per primitive) and strategic point 2 (newtron is a platform, not a workflow application).*
+
+*Established practice, applied: layered architecture and don't-repeat-yourself* — dependencies point one way, and a thing is defined once. Those are the broader practices; the section is five applications of them. **Narrower here:** the five rules are the whole of it. The names explain them; they are not a request to add layers or abstractions beyond these five.
 
 Five rules that each prevent a specific class of silent bug.
 
@@ -2649,23 +3029,28 @@ The working conventions that prevent the slow erosion of Parts I–VII.
 
 ## 35. Normalize at the Boundary
 
+*Serves strategic point 8 (the same pattern for the same class of problem).*
+
+*Established practice: canonicalization at the boundary* — input is put in one canonical form where it enters, and the inside trusts that form. The section applies it to names. **Narrower here:** it covers names, once, where they enter. It is not a general input-cleaning layer, and operations do not normalize again.
+
 Content-hashed naming (§25) requires that two code paths computing the
 same hash from the same spec get identical results. If one path sees
 `"protect-re"` and another sees `"PROTECT_RE"`, the hashes diverge and the
-same content yields two different names: the forward path creates one
-object while the reverse path looks for another, so nothing is ever
-cleaned up. Boundary normalization is the precondition.
+same content yields two different names: two paths that should agree on one
+object would produce two. Boundary normalization is the precondition.
 
-Names are normalized once, at spec load time: ALL UPPERCASE,
+Names are normalized once, where they enter — at spec load, and at the public API for a name given in a request: ALL UPPERCASE,
 hyphens → underscores, `[A-Z0-9_]` only. After loading, every map key
 (`Services["TRANSIT"]`), every cross-reference
-(`ServiceSpec.IngressFilter = "PROTECT_RE"`), and every name that flows
+(`ServiceSpec.IngressFilter = "PROTECT_RE"`), and every spec name that flows
 into CONFIG_DB key construction is already canonical. Operations code
 never re-normalizes names.
 
 ---
 
 ## 36. Platform Patching — Fix Bugs, Don't Reinvent Features
+
+*Serves strategic point 10 (database only).*
 
 A Redis-first system (§4) must resist workarounds that invent custom
 CONFIG_DB tables or parallel code paths to replace the community-intended
@@ -2684,17 +3069,30 @@ Invalid: a custom `TOOL_VNI` table. Callers write to a non-standard
 table. Community daemons never see it. When SONiC fixes the bug, the
 custom table remains as permanent debt.
 
+A temporary hack is sometimes required to move the business forward. The
+case is a SONiC program that does not yet take a setting from the database
+and reads a file somewhere instead. Such a hack must be avoided at all
+costs if possible, and it is temporary.
+
 **Patch what's broken; don't build parallel infrastructure around it.**
 
 ---
 
 ## 37. Observe Behavior, Don't Trust Schemas
 
-Write ordering (§18) exists because SONiC daemons have implicit
-dependencies that no schema documents. orchagent silently ignores a
-VLAN entry missing `admin_status`. vrfmgrd crashes if VRF arrives
-before its VLAN interface. frrcfgd processes BGP entries only at
-startup, not runtime. The gap between what the schema permits and what
+*Serves strategic point 11 (testable at the primitive level).*
+
+*Established practice, applied: empirical testing against the real system* — what a system does is established by observing it, not by reading its interface description. That is the broader practice; the section is its application to SONiC's daemons. **Narrower here:** a claim about a daemon is acted on only when an observation on a real device is recorded behind it. An unobserved worry is not a reason to add ordering, waits or workarounds.
+
+Write ordering and settling (§18) matter because SONiC daemons have
+dependencies, some documented by the schema and some not. Two recorded cases
+of the second kind: an interface's binding to a VRF is lost when the
+interface is written before the VRF has settled (RCA-037), and frrcfgd has
+been seen to process BGP entries only at startup on one platform
+(RCA-045). Which orderings matter is not black and white, and it is not
+fixed: it is learned case by case, on real devices, as the system evolves
+with SONiC. Each case is recorded as a root-cause analysis, and a claim
+about daemon behaviour belongs in this document only with one behind it. The gap between what the schema permits and what
 the system does is where the hardest bugs live.
 
 Before implementing a SONiC feature:
@@ -2710,6 +3108,8 @@ Before implementing a SONiC feature:
 ---
 
 ## 38. Greenfield — Backwards Compatibility Is a Non-Goal
+
+*Serves strategic point 12 (greenfield).*
 
 A greenfield system has no installed base. When a format or API changes,
 change it everywhere in one commit. No compatibility shims, no
@@ -2729,20 +3129,27 @@ Two exceptions, narrowly scoped:
 2. **External HTTP API contracts.** When the project's HTTP API has
    external consumers (a browser frontend, operator scripts, third-
    party tools) whose release cadence is independent of the server's,
-   routes carry a `/<service>/v<n>/` version segment. The version is
-   *the* breaking-change escape hatch: when the wire shape changes
-   incompatibly, `/<service>/v(n+1)/` ships alongside `/<service>/v<n>/`
-   so consumers do not break in lockstep with a server upgrade. Each
-   service is at its own independent version.
+   routes carry a `/<service>/v<n>/` version segment. That segment
+   is a provision for the future, not a rule in force: there is one
+   version of each service today, and there is no hard rule on
+   versioning. Today the server and its external consumer change
+   together — a change to the wire is agreed with the consumer and both
+   move at once. If a consumer's cadence ever has to be independent,
+   the segment is what makes it possible to ship `/<service>/v(n+1)/`
+   alongside `/<service>/v<n>/`.
 
    Inside the binary, this is still greenfield: one current version,
    no compatibility shims, no aliases. The version segment is the
-   *only* concession. Internal callers update in the same commit as
+   *only* provision made. Internal callers update in the same commit as
    the server. Internal RPC between binaries that ship as a
    coordinated set does not need the segment — the "change it
    everywhere" rule applies.
 
 ## 39. Multi-Version Readiness — Version Differences as Data, Not Code
+
+*Serves the rule "what can be data is never baked into code".*
+
+*Established practice: data-driven design* — what varies is held as data, so the code does not branch on it. The section applies it to differences between platform releases. **Narrower here:** it applies where a difference between releases can be stated as data. It is not a plugin system, and it is not compatibility with the system's own earlier versions (§38).
 
 Version differences should be **data** — schema deltas, capability
 tables, field mappings — consumed by the same code path. Pure config
@@ -2760,7 +3167,11 @@ clean.
 
 ## 40. Testing Discipline
 
-Drift detection (§2) and verification (§14) depend on observing
+*Serves strategic point 11 (testable at the primitive level).*
+
+*Established practice, applied: tests that cannot pass vacuously, and waiting on a condition with a time limit* — a check must be able to fail, and a wait must be on a fact. Those are the broader practices; the section is their application to device tests. **Narrower here:** only configurations the system considers valid are tested, and against real SONiC, not a mock.
+
+Health checks and other observations (§14) depend on observing
 device state after daemons have processed CONFIG_DB entries. SONiC's
 asynchronous daemons make this observation unreliable without
 discipline.
@@ -2786,7 +3197,8 @@ return true
 
 ### Convergence budget
 
-Each CONFIG_DB entry extends the post-provisioning convergence window.
+Each CONFIG_DB entry that a SONiC daemon consumes extends the
+post-provisioning convergence window.
 Before adding a new entry type, count entries per service × per
 interface × per device. If the total exceeds test timing margins,
 increase preemptively.
@@ -2798,6 +3210,8 @@ from a different angle.
 ---
 
 ## 41. HTTP API Boundary — Wire Shape Mirrors Canonical Types
+
+*Serves strategic point 2 (newtron is a platform, not a workflow application).*
 
 The boundary between an HTTP API and its consumers is a typing
 surface. Every choice about that boundary's shape is a choice about
@@ -2812,7 +3226,7 @@ fragilely, against a representation that is one revision behind the
 type the implementation actually uses.
 
 A system that maintains canonical typed substrate internally
-serializes those types directly to the wire. Derived or summary
+serializes those types to the wire, through the boundary's conversion (§33). Derived or summary
 forms — free-text previews, counts, opaque handles, name-to-count
 maps — exist as additions alongside the canonical form, never as
 the sole representation.
@@ -2834,7 +3248,7 @@ into a summary or handle.
 Four rules:
 
 1. **Canonical first, summary second.** If a typed primitive exists
-   internally, the HTTP response exposes it directly. Any summary
+   internally, the HTTP response exposes it in typed form, converted at the boundary (§33). Any summary
    (free-text rendering, a count, a name-to-count map) is provided
    *alongside*, not *instead of*, the canonical form.
 
@@ -2872,6 +3286,10 @@ adding the canonical type, not by removing the summary.
 
 ## 42. CONFIG_DB Composite Key Is the Identity
 
+*Serves strategic point 10 (database only).*
+
+*Established practice: the natural key* — a row is identified by the key its own data gives it. The section applies it to CONFIG_DB's composite keys and to what counts as an update. **Narrower here:** the key is SONiC's, not ours to design. The rule decides what is an update and what is a remove and add; it does not limit the constraints the system chooses to place on a design.
+
 A CONFIG_DB row's Redis hash key — `ACL_RULE|EDGE_IN|RULE_10`,
 `STATIC_ROUTE|Vrf_CUST1|10.0.0.0/24`, `BGP_NEIGHBOR|default|10.1.0.1` —
 is what makes that row distinguishable from every other row in the
@@ -2895,14 +3313,13 @@ The principle is small. Three rules:
    key (§43). Key components are immutable through `update-X`.
 
 2. **Key changes are remove + add.** Renaming, renumbering,
-   relocating, re-IP'ing — all of these change identity. Package them
-   under `remove-X` + `add-X`. The protocol-layer cost (session
+   relocating, re-IP'ing — all of these change identity. Package them under `remove-X` + `add-X`. (A content-hashed object is a
+different case: its new version is meant to be built before the old one goes, §25.) The protocol-layer cost (session
    bounce, forwarding gap, match-set churn) is honest about what's
    happening.
 
 3. **No invented identity.** If the schema permits two rows to
-   coexist (because they don't collide on the key), don't invent
-   additional uniqueness constraints in the API. CONFIG_DB allows
+   coexist (because they don't collide on the key), don't invent additional identity for those rows in the API. (This is about what identifies a row. The limits the system chooses to place on a design, such as one forwarding binding per interface, §6, are a separate matter.) CONFIG_DB allows
    two ACL_RULE rows with the same PRIORITY (different rule_names).
    Priority is a field. The verb shape must accept that.
 
@@ -2915,6 +3332,10 @@ isn't updating — it's deleting one row and creating another.**
 ---
 
 ## 43. In-Place Update Is Delivered In Place
+
+*Serves strategic point 10 (database only).*
+
+*Established practice, applied: the hitless, or in-service, update* — a change is made without taking the thing out of service. That is the broader practice; the section is its application to how a row of CONFIG_DB is rewritten. **Narrower here:** it applies to an `update` and only to that. A teardown or a refresh must remain a visible removal so the device's programs clean up; making every write hitless would break that.
 
 When a consumer reacts to every state transition — not only to the final
 state — an operation is defined by the states it makes observable, not just
@@ -2965,6 +3386,8 @@ the caller, not the delivery mechanism, must say which.**
 
 ## 44. An Invariant Declares Its Enforcement
 
+*Serves every strategic point: it governs how the rules in this document are kept.*
+
 A rule is only as strong as whatever enforces it. Systems accumulate
 invariants faster than they accumulate enforcement, and the gap between the
 two is where conformant-looking code rots: the rule is written down, agreed
@@ -2976,9 +3399,10 @@ Enforcement comes in three classes, and they fail differently:
 
 - **By construction** — the violation is inexpressible. Once names are
   normalized at the boundary, downstream code cannot mis-normalize; once
-  ordering is structural, there is no sleep to forget (the one wait that
+  ordering is carried by the entries and not by waiting, there is no sleep to forget (the one wait that
   remains, across a daemon boundary, polls a fact rather than a clock —
-  §18). This class cannot rot.
+  §18). This class cannot rot. (That the entries are in the right order is not in
+  this class: it rests on §18's checklist and on the suites.)
 - **By machine** — a gate rejects the violation: a schema that fails closed,
   a completeness test that walks a registry. This class fails loudly, at the
   gate, on the change that introduced the violation.
@@ -3019,10 +3443,11 @@ boundary with another will misapply it. These tensions are worth naming.
 ### Intent vs reality and provisioning
 
 §5 establishes that the intent DB is the authority after application.
-Reconcile is the operation where the full projection replaces device
-CONFIG_DB wholesale. The resolution: reconcile is first-class — not an
+A full reconcile is the operation where the projection replaces what the
+system owns in device CONFIG_DB. The resolution: reconcile is first-class — not an
 exception, but the system's native recovery mechanism. Provisioning is
-the initial reconcile. Post-provision reconcile fixes drift. Both use
+the initial reconcile. Post-provision reconcile repairs a device that has drifted from its
+records (§21). Both use
 the same code path: rebuild projection from intents, deliver, verify.
 
 ### Fail-closed schema and extensibility
@@ -3041,8 +3466,8 @@ investigating daemon logs at 2 AM.
 §27 says one module owns each table. But composite operations like
 `ApplyService` touch a dozen tables. Composites don't own tables — they
 *call* the owning functions and merge the results. The service
-translation module calls `createVlanConfig()`, `createVrfConfig()`,
-`i.bindVrf()`. It never constructs a VLAN entry inline. The ownership
+translation module calls the functions that build a VLAN's entries, a
+VRF's entries and an interface's VRF binding. It never constructs a VLAN entry inline. The ownership
 is preserved through composition, not violated by it.
 
 ### Mechanical reversal vs domain reversal
@@ -3057,14 +3482,14 @@ sharing context. Conflating them would be unsafe.
 
 ### Coexistence and baseline prerequisites
 
-§5 says the system owns the device's CONFIG_DB. It also says baseline
+§5 says the system owns its tables in the device's CONFIG_DB. It also says baseline
 prerequisites are non-negotiable. The resolution: the baseline is a
-precondition, not an ongoing constraint. The initialization command
+prerequisite established once and expected to keep holding. The initialization command
 establishes it once. After that, the drift guard watches only the
 tables the system owns (§5), so a co-resident writer touching tables it
 never authors is outside the guard's view — tolerated because it is
 invisible, not accommodated as a feature. A writer that edits an owned
-table is drift and blocks the next write; one that disables unified
+table is drift and blocks the next write (within the limits §5 gives); one that disables unified
 mode or changes the baseline itself breaks the precondition the system
 requires.
 
@@ -3075,7 +3500,7 @@ DB is the authority. The resolution: these are the same thing viewed
 from different angles. §5 says "the projection (from intent replay) is
 the expected CONFIG_DB state." §21 says "the projection is derivable
 from specs + intent records." The first governs how operations behave
-(check preconditions against the projection). The second enables drift
+(check preconditions against the Node's own state). The second enables drift
 detection (compare the projection against actual device CONFIG_DB). They
 reinforce each other.
 
@@ -3083,10 +3508,10 @@ An honest edge case: if specs change after provisioning — a new VLAN
 range, a different route policy, an updated QoS profile —
 reconstruction produces the *new* expected state while the device still
 has the *old* applied state. A two-way comparison (expected vs actual)
-would flag this as drift, but the device hasn't drifted — the specs
-evolved. Separating the two causes needs three states, and only two of
+would flag this as drift, though nobody touched the device — the specs
+changed. Separating the two causes needs three states, and only two of
 them exist. Current specs give what *would* be applied now; the device
-gives what is actually there. What *was* applied is not recorded —
+gives what is actually there. Today, what *was* applied is not recorded —
 reconstruction rewrites every spec-derived value in a record from the
 specs as they read at that moment, so the record tracks the specs, not
 the device. The missing piece is data, not a comparison: a diff written
@@ -3096,16 +3521,20 @@ So drift is reported without separating its two causes, and a spec edit
 is treated exactly like a device edit — writes freeze, rather than the
 spec change being carried as a refresh the device is simply behind on.
 
-### Bounded footprint and rollback history
+Resisting is the intended behaviour when a deployed spec is changed,
+because deployed specs are not meant to change. The exception is the
+content of content-hashed objects (§25), which is meant to change under
+deployed services; treating that as drift is the part that does not yet
+match the intent.
+
+### Bounded footprint and going back
 
 §23 says CONFIG_DB cost must not grow with time. The intent DB honors
 this directly: one record per resource, updated in place, so a device
-that has run 50,000 operations carries the same footprint as one that
-has run 11. A rollback history would have to honor the same rule — a
-fixed cap on entries, not a count that climbs with operations — which is
-why that history has a reserved, drift-excluded table rather than an
-open-ended log. That history is not written today; the
-bound is a constraint on the design, not yet an enforced mechanism.
+that has run 50,000 operations carries no more records than one that
+has run 11 for the same resources. A history of operations has no place there: going back is a roll forward
+built from opposites and owned by an orchestrator (§15), and audit history
+belongs in structured logging or an external store (§23).
 
 ### Greenfield and multi-version
 
@@ -3116,7 +3545,7 @@ schemas). §39 applies to the SONiC platform underneath. Supporting
 multiple architectures. There is no "old format" to maintain — only
 multiple current SONiC schemas to produce.
 
-### Thesis vs delivery framing
+### Central mechanism vs delivery framing
 
 §1 makes the Node — one memoryless representation of expected state —
 the central concept. §10 says delivery is what the system treats as
@@ -3135,12 +3564,18 @@ makes the agreement honest rather than assumed.
 
 # Summary
 
-Legend, with the test each label has to pass: **C** = conviction — a choice specific to
-this architecture that a competent engineer could reasonably make differently · **P** =
-established practice — if the pattern has a name outside this system, it is P, however
-specific its application here · **S** = style preference — could go the other way with no
-functional consequence. A label is a claim, not a compliment; the P entries are not lesser
-principles, they are the ones whose justification is already settled elsewhere.
+Legend, with the test each label has to pass: **P** = established practice — a general
+idea with a name outside this system. Where the name fits precisely, the section names it;
+where the section applies a broader practice, the section names that and says so. Either
+way the idea is not original to this system, and no credit is taken for it. The name
+says where the idea comes from; it is not a licence. What binds is the section and the
+strategic point it serves, and each practice line ends by saying where the system is
+narrower than the practice. · **C** =
+conviction — a choice specific to this architecture, with no outside name that fits it,
+that a competent engineer could reasonably make differently · **S** = style preference —
+could go the other way with no functional consequence. A label is a claim, not a
+compliment; the P entries are not lesser principles, they are the ones whose justification
+is already settled elsewhere.
 
 | # | Principle | One-Line Rule | |
 |---|-----------|---------------|-|
@@ -3150,28 +3585,28 @@ principles, they are the ones whose justification is already settled elsewhere.
 | 4 | SONiC is a database | Every layer of indirection between tool and system is a layer where information is lost | C |
 | 5 | Specs are intent; intent DB is authority | The intent DB is the primary state after application; the projection (from intent replay) is the expected CONFIG_DB; the system requires its baseline | C |
 | 6 | Interface is the point of service | What you bind services to becomes your unit of lifecycle, state, and failure | C |
-| 7 | Network-scoped definition, device-scoped execution | Define once at the broadest scope; the two lifecycles must not be coupled | C |
-| 8 | Scope boundaries | The system operates per-device; mixing abstraction levels entangles failure domains | C |
-| 9 | The opinion is in the pattern | Constrain the building blocks, not the building | C |
+| 7 | Network-scoped definition, device-scoped execution | Define once at the broadest scope; the two lifecycles meet only at a deployed definition | C |
+| 8 | Scope boundaries | Each operation targets one device; mixing abstraction levels entangles failure domains | C |
+| 9 | The opinion is in the pattern | Constrain the building blocks and how they combine, not the building | C |
 | 10 | Delivery over generation | Generation is solved; delivery — validate, apply in order, verify, reverse — is not | C |
 | 11 | The ChangeSet is universal | Three representations of "what this operation does" will diverge; one representation cannot | C |
-| 12 | Dry-run as first-class | The constraint that makes preview safe is the same one that makes offline provisioning possible | P |
+| 12 | Dry-run by default at the external interfaces | The external interfaces do a dry run unless told to execute; the constraint that makes preview possible is the same one that makes offline provisioning possible | P |
 | 13 | Prevent bad writes | A bad write that lands is already damage; prevent it before it reaches the device | P |
 | 14 | Verify writes, observe the rest | Assert what you know (your own writes); observe what you don't (the network); return data, not judgments | C |
-| 15 | Symmetric operations | A config database without reverse operations only accumulates; never enter a state you can't recover from; use structural proof (the projection either matches the device or it doesn't) over heuristic detection (staleness timers) | P |
-| 16 | Verb vocabulary | The leading verb is a lifecycle contract: `setup-*` = no reverse, `create-*` = `delete-*`, `bind-*` = `unbind-*` | S |
+| 15 | Every operation has an opposite | A config database without reverse operations only accumulates; never enter a state you can't recover from; use structural proof (the projection either matches the device or it doesn't) over heuristic detection (staleness timers) | P |
+| 16 | Verb vocabulary | The leading verb is a lifecycle contract: `setup-*` = no individual reverse, `create-*` = `delete-*`, `bind-*` = `unbind-*` | C |
 | 17 | Operation granularity | An operation is the smallest unit that leaves the device in a consistent, independently useful state | C |
 | 18 | Write ordering and daemon settling | The database is flat but its consumers are not; config functions encode dependency order in the slice | P |
-| 19 | Unified intent model | One record per managed resource — keyed by resource, evolved by operations, carrying params for teardown and reconstruction; the Node intermediates all intent | C |
-| 20 | On-device intent sufficiency | The device carries enough intent (intent records) to reconstruct expected state; intent record design must serve both teardown and reconstruction | C |
-| 21 | Reconstruct, don't record | Derive expected state from authoritative sources (specs + intent records); CONFIG_DB is for intent, not history | C |
-| 22 | Dual-purpose intent | User params for reconstruction (re-derive from current specs); resolved params for teardown (self-sufficient, spec-independent) | C |
+| 19 | Unified intent model | One record per managed resource — keyed by resource, evolved by operations, carrying the values unique to it; the Node intermediates all intent | C |
+| 20 | On-device intent, with the specs, reconstructs expected state | The device's records, together with the specs they refer to, are enough to reconstruct expected state, with one intended exception for a content-hashed object that is still in use (§20); intent record design must serve both teardown and reconstruction | C |
+| 21 | Expected state is derived — no journal on the device | Derive expected state from authoritative sources (specs + intent records); CONFIG_DB is for intent, not history | C |
+| 22 | What a record holds | A value is held once, at the level where it is unique; a record holds its own values and refers upward for the rest (cleanup copies are the intended exception) | P |
 | 23 | Bounded device footprint | CONFIG_DB cost must be proportional to infrastructure or bounded by a constant, never proportional to operations over time | P |
-| 24 | Policy vs infrastructure | Shared objects outlive their members; whether a change builds a new version or edits one in place is a separate judgement, not a property of the category | P |
+| 24 | Policy vs infrastructure | A shared object outlives any single member and goes with its last; whether a change builds a new version or edits one in place is a separate judgement, not a property of the category | P |
 | 25 | Content-hashed naming | Rewriting a composed rule in place enforces rules nobody wrote; build the replacement and switch members to it, which needs a name derived from content | P |
 | 26 | BGP peer groups | N individual updates scale linearly; BGP's native template mechanism makes it O(1) | P |
-| 27 | Single-owner tables | If one file owns a table, inconsistency is structurally impossible | P |
-| 28 | File-level cohesion | Organize by feature, not by layer — a feature scattered across files is a reconstruction, not a location | S |
+| 27 | Single-owner tables | If one file owns a table, two writers cannot diverge on it | P |
+| 28 | File-level cohesion | Organize by feature, not by layer — a feature scattered across files is a reconstruction, not a location | P |
 | 29 | Pure config functions | Generate entries in pure functions; orchestrate them in operations | P |
 | 30 | Respect abstraction boundaries | An abstraction that exists but is not used is worse than no abstraction at all | P |
 | 31 | Node as isolation boundary | The most dangerous multi-device bugs are operations that silently target the wrong device | P |
@@ -3180,9 +3615,9 @@ principles, they are the ones whose justification is already settled elsewhere.
 | 34 | Structural guardrails | Five rules — transparent transport, import direction, on-demand state, projection rebuild, cross-program DRY — each preventing a class of silent bug | P |
 | 35 | Normalize at the boundary | Normalize once at system boundaries; trust canonical form inside | P |
 | 36 | Platform patching | Patch what's broken using the same signals and actions; don't build parallel infrastructure | C |
-| 37 | Observe behavior, don't trust schemas | Schema tells you what's valid; behavior tells you what works; only observation reveals both | P |
+| 37 | Observe behavior, don't trust schemas | Schema tells you what's valid; behavior tells you what works; only observation reveals the second | P |
 | 38 | Greenfield | Write code for the system as it is today, not as it was yesterday | C |
-| 39 | Multi-version readiness | Version differences should be data, not code; preserve the seams that make this possible | C |
+| 39 | Multi-version readiness | Version differences should be data, not code; preserve the seams that make this possible | P |
 | 40 | Testing discipline | Verification must not pass vacuously; convergence budget scales with entry count | P |
 | 41 | HTTP API boundary — wire shape mirrors canonical types | Serialize the canonical type, not a summary; the public type and the wire form are the same JSON | C |
 | 42 | CONFIG_DB composite key is the identity | Whatever makes the row's Redis key distinguishable is identity; `update-X` preserves it, key changes are remove + add | P |
