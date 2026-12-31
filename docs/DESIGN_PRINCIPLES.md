@@ -240,9 +240,9 @@ After every operation, the projection is updated, making each
 operation's output visible to subsequent preconditions:
 
 - Create the VRF "CUSTOMER" — projection now has `VRF|CUSTOMER`
-- Bind an interface to "CUSTOMER" — precondition `VRFExists` passes
+- Bind an interface to "CUSTOMER" — the precondition that the VRF exists passes
 - Configure the VXLAN tunnel endpoint — projection now has `VXLAN_TUNNEL`
-- Apply an overlay service on the interface — precondition `VTEPConfigured` passes
+- Apply an overlay service on the interface — the precondition that the VTEP is configured passes
 
 An offline Node with all its intents applied IS a connected Node's expected state. An actuated Node's projection — rebuilt from the device's intent
 records — IS what an offline Node would produce from the same intents, specs and
@@ -1492,7 +1492,9 @@ service behind it, and it does not reach out and remove what the operator
 attached. The operator removes the dependents by their own operations and
 then removes the service. While another service still uses the thing, there
 is nothing to refuse: the service is removed and the shared thing stays
-(§24). Removing dependents by force — deleting a container and recursing
+(§24). (State today: the refusal is in place for a VRF and for an interface's
+address. For a VLAN and for the gateway on a VLAN interface the service is
+removed and the thing is left standing.) Removing dependents by force — deleting a container and recursing
 down to the members that belong to it alone — is not part of this rule and
 is left for later.
 
@@ -2826,7 +2828,7 @@ this. It never re-implements the operation.
 *Established practice, applied: encapsulation of state, with no shared mutable state* — each instance owns its state and nothing reaches it from outside. That is the broader practice; the section is its application to one Node per device. **Narrower here:** isolation is per device. Work that spans devices is not brought inside to coordinate it; it belongs to the orchestrator above (§8).
 
 The Node (§1) is not just the unit of intent — it is the unit of
-isolation. Every Node instance owns its own `configDB`, its Redis
+isolation. Every Node instance owns its own projection, its Redis
 connection when it has one, its interface map, and its resolved specs. Every operation is a
 method on a Node or on an Interface that belongs to one, and works only on
 that node's records and projection — so deleting a VRF *always* works from the correct
@@ -3144,6 +3146,8 @@ Two exceptions, narrowly scoped:
    the server. Internal RPC between binaries that ship as a
    coordinated set does not need the segment — the "change it
    everywhere" rule applies.
+
+---
 
 ## 39. Multi-Version Readiness — Version Differences as Data, Not Code
 

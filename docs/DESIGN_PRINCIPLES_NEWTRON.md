@@ -496,7 +496,8 @@ How an opposite finds what to remove:
 A reverse operation does not read the specifications. Where it needs a value
 from a higher level, it reads the copy in its record (§22).
 
-The pairing holds on two more axes, each of which has produced defects:
+The pairing holds on two more axes (`DESIGN_PRINCIPLES.md` §15, "Symmetry is an
+axis, not a direction"), each of which has produced defects:
 
 - **Every write has a matching read.** A field or a scope accepted by a
   write must come back from every read, list and query of the same thing.
@@ -504,7 +505,7 @@ The pairing holds on two more axes, each of which has produced defects:
   that both call, so a write cannot store what a load would reject.
 
 When adding an operation: write the forward and its opposite in the same
-commit.
+commit (`DESIGN_PRINCIPLES.md` §15).
 
 ## 16. Verb Vocabulary — The Name Is the Lifecycle Contract
 
@@ -664,7 +665,7 @@ When adding an operation: write the method with `writeIntent`, add its
 
 - Leaving a deployed content-hashed object as it was deployed, after its
   definition is edited, is not implemented. Its name is worked out again
-  from the current definition on every rebuild
+  from the current definition on every projection rebuild
   (`DESIGN_PRINCIPLES.md` §20, §25).
 - A skipped record is left out of the rebuilt set, so its rows show as extra
   on the device and its own opposite cannot be called: the operation refuses
@@ -849,7 +850,7 @@ How each shared object is changed today:
 **State today.** Five things do not yet match the principle.
 
 1. **Deployed objects do not stay as deployed.** The name is worked out
-   again from the current definition on every rebuild, so an edit to a
+   again from the current definition on every projection rebuild, so an edit to a
    filter moves the expected name for every service that uses it at once,
    and each such device reads as drifted until it is reconciled.
 2. **The replacement is not built first.** `refresh-service` removes and

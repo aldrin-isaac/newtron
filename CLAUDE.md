@@ -29,7 +29,7 @@ Read these before making design decisions or writing code in unfamiliar areas:
 | Code Review | `docs/code-review.md` | Procedural rules for diff-review tasks — angles, false-positive filter, confidence rubric |
 | Editing Guidelines | `docs/editing-guidelines.md` | Documentation prose principles scoped by document type |
 
-When encountering a SONiC-specific issue (config reload, frrcfgd, orchagent, VPP), check `docs/rca/` first — there are 46 documented pitfalls with root causes and solutions.
+When encountering a SONiC-specific issue (config reload, frrcfgd, orchagent, VPP), check `docs/rca/` first — each file there documents one pitfall with its root cause and solution.
 
 ## First-Run Setup
 
@@ -82,14 +82,15 @@ principle. `DESIGN_PRINCIPLES_NEWTRON.md` (the *reference*) does not restate it;
 names the code that carries it out. Where the two seem to differ on a rule,
 `DESIGN_PRINCIPLES.md` is right.
 
-**Section numbers.** The two documents share numbers up to §33 and differ after it.
+**Section numbers.** The two documents do not number their sections alike.
 Each heading below names both. A bare `§N` in this file and in code comments is a
 section of the reference, and the first line of that section names the section of
 `DESIGN_PRINCIPLES.md` that holds the principle.
 
 **The code does not yet do everything the principles ask.** When code and a
-principle differ, read "State today" in the reference section first: the difference
-may be known and waiting for a decision.
+principle differ, look first for a statement of it in the two principles documents
+(in the reference, under "State today"): the difference may be known and waiting for
+a decision. `docs/ai-instructions.md` §20 says what to do with one that is not.
 
 **Names.** *Intent specification* = the spec files. *Deployed intent* = the
 `NEWTRON_INTENT` records on a device. *Expected configuration* = what newtron
@@ -121,7 +122,7 @@ Key implications:
   rule. Cleanup is the one deliberate exception: a record also keeps a copy of the
   higher-level values its opposite needs, as a safeguard, and a reverse operation
   reads that copy, not the specs. The copy is not a second authority for the value.
-  (State today: the copy is rewritten on every rebuild, so it does not yet protect a
+  (State today: the copy is rewritten on every projection rebuild, so it does not yet protect a
   cleanup after a spec edit — reference §5.)
 - **InitDevice is the one exception** — reads actual CONFIG_DB before any intents exist.
 - **No brownfield.** On a device it manages, newtron owns every table in the
@@ -306,7 +307,8 @@ What a removal takes with it:
 - **A service is a small orchestration of primitives, and cleanup is part of it.**
   Anything that falls into a service's context is acted on by the service's cleanup,
   whether or not it existed before the service was applied. There is no marker for
-  who made it. A service is not taken apart piece by piece.
+  who made it. "It is not advisable to take apart the members of a service
+  composite" (`docs/strategic-points.md`, point 4).
 - **Refuse, naming the dependents.** When the last service using a thing is removed
   and something an operator attached to that thing by a primitive remains — a member
   port on its VLAN, a static route in its VRF, a BGP peer on its address — the
@@ -314,7 +316,7 @@ What a removal takes with it:
   IRB-gateway cases leave the thing standing instead — reference §24.) Removing
   dependents by force is not designed yet; do not add it.
 
-Forward/reverse is one of three symmetry axes §15 covers ("Symmetry is an axis, not
+Forward/reverse is one of three symmetry axes `DESIGN_PRINCIPLES.md` §15 covers ("Symmetry is an axis, not
 a direction"): every write also needs a matching read (a dimension or field on a
 write must reach every read/list/query — see `ai-instructions.md` §24), and every
 load-time check needs a matching write-time check (the writer rejects what the
@@ -592,18 +594,15 @@ fetched on demand — no install step. It is not in CI; run it before a review.
 
 ## Model Routing
 
-Use the latest Fable model (today Fable 5.2, `claude-fable-5-2`) for thinking,
-planning and research:
-- Architectural decisions, audits, and planning
-- Determining what to change and why
-- Code review and correctness reasoning
+*Rule: `docs/ai-instructions.md` §17. Read it before dispatching a subagent.*
 
-Dispatch subagents on the latest Opus model (`model: "opus"`, today Opus 5.6) for
-mechanical work:
-- Applying known edits across files (renames, import path updates, deletions)
-- Running build/test/commit cycles
-- Grep/read research tasks with clear search criteria
-- Doc updates where the changes are already specified
+The lead model is the latest Fable model (today Fable 5.2, `claude-fable-5-2`).
+Mechanical subagents run on the latest Opus model (`model: "opus"`, today Opus 5.6).
+Work is mechanical only when the sites to act on and what to do at each are already
+stated: read-only search with stated criteria, applying specified edits, build/test/
+commit cycles, specified doc updates. Everything else stays with the lead model,
+including refactoring across files and edits across the handler/client/test-suite
+boundaries even when specified. If it is unclear, it is not mechanical.
 
 ## Greenfield — No Backwards Compatibility
 
@@ -896,9 +895,8 @@ are the signal for which suites to distrust after an arc lands.
    ```
 
    Expected output is the single line `label crosswalk: aligned`. A mismatch is a
-   question, not a failure — the Universal § column is a mapping, not a bijection (one
-   universal principle can be the concept behind several newtron ones), so a reported
-   row may be a legitimate split. Read both principles and decide.
+   defect: the reference's label is the one `DESIGN_PRINCIPLES.md` gives the principle,
+   for every reference section that maps to it (`docs/editing-guidelines.md` §46).
 
 **Full-sweep 2026-07-10 (interface-kind Checkpoint 1)**: all 13 suites
 sequentially on feat/interface-kind-scenarios @ post-#432 + the two
@@ -965,8 +963,11 @@ in the same order, (5) create a targeted newtrun suite before composite integrat
 
 ## Model Escalation
 
-If mechanical work on Opus reaches no resolution within 15 minutes, hand it to the
-latest Fable model for architectural decisions and debugging.
+*Rule: `docs/ai-instructions.md` §17.* If a mechanical subagent returns without a
+result, or makes no progress for 15 minutes, the session that dispatched it takes
+the work back and does it on the lead model. A build or test suite that is still
+advancing is progress, however long it runs. A subagent that returns because it
+reached a stop or a question has not failed.
 
 ## Testing Protocol
 

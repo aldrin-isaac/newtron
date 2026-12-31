@@ -14,7 +14,9 @@ Before either reader does anything, both need the same map:
 
 | Document | What it is | Path |
 |----------|-----------|------|
-| Design Principles | Why newtron works the way it does | `docs/DESIGN_PRINCIPLES_NEWTRON.md` |
+| Strategic points | What newtron is for, in the owner's words | `docs/strategic-points.md` |
+| Design Principles | Why newtron works the way it does: each principle, its reasons and limits | `docs/DESIGN_PRINCIPLES.md` |
+| newtron reference | The code that carries each principle out, and where it does not yet | `docs/DESIGN_PRINCIPLES_NEWTRON.md` |
 | Pipeline Architecture | The unified pipeline: Intent → Replay → Render → Deliver | `docs/newtron/unified-pipeline-architecture.md` |
 | AI Instructions | Behavioral directives for Claude Code | `docs/ai-instructions.md` |
 | Editing Guidelines | Prose principles scoped by document type | `docs/editing-guidelines.md` |
@@ -24,9 +26,10 @@ Before either reader does anything, both need the same map:
 | newtlab HLD/LLD/HOWTO | VM orchestration | `docs/newtlab/` |
 | RCA Index | Root-cause analyses for SONiC pitfalls | `docs/rca/` |
 
-**Precedence:** authoritative repo documents > CLAUDE.md > plan files > memory
-records. CLAUDE.md is a derivative — it summarizes the design principles and
-architecture for quick reference, but the sources it summarizes are the authority.
+**Precedence:** `docs/ai-instructions.md` §20 gives the order, which differs for
+"what does the system do?" and "what should it do?". CLAUDE.md is a derivative —
+it summarizes the design principles and architecture for quick reference, but
+the sources it summarizes are the authority.
 
 ---
 
@@ -45,7 +48,7 @@ months ago. The discipline pays for itself — but you have to hold the line.
 Read the architecture docs yourself. You cannot correct Claude if you don't know
 what "correct" looks like:
 
-1. `docs/DESIGN_PRINCIPLES_NEWTRON.md` — the "why"
+1. `docs/strategic-points.md` and `docs/DESIGN_PRINCIPLES.md` — the "why"
 2. `docs/newtron/unified-pipeline-architecture.md` — the "how"
 3. `docs/ai-instructions.md` — the behavioral contract you are both bound by
 
@@ -161,12 +164,13 @@ that route around SAI failures instead of documenting them.
 
 For **topologies**, you define the intent (what are you testing?) and Claude
 handles the file mechanics. Watch for port assignments that don't match the
-platform's naming scheme — `CLAUDE.md` platform sections have per-platform
-constraints.
+platform's naming scheme — `docs/rca/` and the platform definitions in `platforms/` have the
+per-platform constraints.
 
 For **documentation**, you verify technical accuracy. Claude handles prose
 quality per `docs/editing-guidelines.md`. Watch for restated concepts that
-belong in other docs (§43) and examples that mix incompatible types (§1).
+belong in other docs (`editing-guidelines.md` §43) and examples that mix
+incompatible types (`editing-guidelines.md` §1).
 
 ### Doc Reference by Category
 
@@ -176,9 +180,9 @@ belong in other docs (§43) and examples that mix incompatible types (§1).
 | Debugging | `docs/rca/`, `CLAUDE.md` "Redis-First Interaction Principle" |
 | Bug fixes | `ai-instructions.md`, `CLAUDE.md`, pipeline architecture doc |
 | Features | `ai-instructions.md`, `CLAUDE.md` ownership map, pipeline arch doc |
-| SONiC images | newtlab HOWTO, `CLAUDE.md` platform sections, `docs/rca/` |
+| SONiC images | newtlab HOWTO, `platforms/`, `docs/rca/` |
 | Patches | `CLAUDE.md` "Platform Patching Principle," `docs/rca/` |
-| Topologies | newtlab HOWTO, newtlab LLD, `CLAUDE.md` platform sections |
+| Topologies | newtlab HOWTO, newtlab LLD, `platforms/` |
 | Documentation | `docs/editing-guidelines.md`, authoritative source for the content |
 
 ## 1.4 How to Correct Claude
@@ -209,16 +213,22 @@ Before any work on newtron, read these documents in order. Do not skip any.
 Do not work from CLAUDE.md summaries — read the authoritative sources.
 
 1. `docs/ai-instructions.md` — your behavioral contract
-2. `docs/DESIGN_PRINCIPLES_NEWTRON.md` — why newtron works the way it does
-3. `docs/newtron/unified-pipeline-architecture.md` — the pipeline model
-4. `CLAUDE.md` — project-specific rules (derivative of the above)
+2. `docs/strategic-points.md` — what newtron is for
+3. `docs/DESIGN_PRINCIPLES.md` — why newtron works the way it does
+4. `docs/newtron/unified-pipeline-architecture.md` — the pipeline model
+5. `CLAUDE.md` — project-specific rules (derivative of the above)
+
+`docs/DESIGN_PRINCIPLES_NEWTRON.md` is the reference to open beside the code: it
+names the functions and tables that carry each principle out, and where the
+code does not yet do so. It describes the code and gives the steps for working
+in it; the principles themselves are stated in `docs/DESIGN_PRINCIPLES.md`.
 
 After reading, you should be able to answer these questions (answers are in the
 cited docs, not restated here):
 
-- What is intent round-trip completeness? (`DESIGN_PRINCIPLES_NEWTRON.md` §20, mechanical check in `CLAUDE.md`)
-- What does "device is source of reality" actually mean? (`DESIGN_PRINCIPLES_NEWTRON.md` §1, §5)
-- What is the single-owner principle? (`DESIGN_PRINCIPLES_NEWTRON.md` §27, ownership map in `CLAUDE.md`)
+- What is intent round-trip completeness? (`DESIGN_PRINCIPLES.md` §20, mechanical check in `CLAUDE.md`)
+- What does "device is source of reality" actually mean? (`DESIGN_PRINCIPLES.md` §1, §5)
+- What is the single-owner principle? (`DESIGN_PRINCIPLES.md` §27, ownership map in `CLAUDE.md`)
 - What is the pipeline? (architecture doc)
 
 ### The Behavioral Contract
@@ -234,57 +244,46 @@ that motivate it. The lag is structural: code lands first, documentation follows
 when someone gets to it. Often, intent lives only in the running conversation and
 has not been captured anywhere yet.
 
-The full precedence hierarchy (`ai-instructions.md` §20):
-
-**running context > code > architecture/design docs > CLAUDE.md > plans > memory**
-
-- **Running context is the leading edge.** Directives the user gives in the current
-  conversation — design decisions, corrections, new constraints — are the highest
-  priority. They represent intent that has not yet been persisted anywhere. When
-  running context conflicts with any document or code, running context wins.
-- **Code is the source of reality.** When a document says one thing and the code does
-  another, investigate — but default to trusting the code.
-- **Design and architecture docs capture intent** — the closest thing to a
-  specification, but they too can be stale.
-- **CLAUDE.md is a derivative summary** and the most likely to be stale. Verify
-  claims against the authoritative source it cites.
-- **Before citing any document as justification**, read the actual code to confirm
-  the document still reflects reality (`ai-instructions.md` §11).
+Which source to trust depends on the question, and `ai-instructions.md` §20 gives
+the rule in full. In brief: for *what the system does today*, the code outranks
+every document that describes it; for *what the system should do*, the owner's
+directives in the conversation come first, then `docs/strategic-points.md`, then
+the principles and architecture documents, and code that does otherwise does not
+make a rule stale. §20 also says what to do when a rule and the code differ. Read
+it; do not act on this paragraph alone.
 
 ### Context Management
 
 - **Post-compaction:** Immediately re-read `ai-instructions.md`, the pipeline
   architecture doc, and the active plan before continuing work
   (`ai-instructions.md` §19).
-- **Source precedence:** Running context > code > authoritative repo docs > CLAUDE.md >
-  plan files > memory records (`ai-instructions.md` §20).
+- **Source precedence:** two orders, one for what the system does and one for what
+  it should do (`ai-instructions.md` §20).
 - **Memory:** Store feedback (corrections, confirmed approaches) and project
   state (decisions, deadlines). Do not store code patterns, git history, or
   debugging solutions — these belong in code, commits, and RCAs respectively.
 
 ### Model Routing and Agent Dispatch
 
-Use Opus for architectural decisions, audits, planning, code review, and
-cross-file refactoring. Dispatch Sonnet agents for read-only research, known
-mechanical edits, build/test cycles, and doc updates where changes are already
-specified (`ai-instructions.md` §17).
+The lead model (the latest Fable model) does everything that needs judgement.
+Subagents on the latest Opus model do only mechanical work, where the sites and
+the action at each are already stated. `ai-instructions.md` §17 defines
+"mechanical" and lists both sides; read it before dispatching.
 
-Every dispatched agent must receive the behavioral directives, relevant
-architecture sections, and the implementation plan. An agent with only
-mechanical instructions will make changes that are mechanically correct but
-architecturally wrong.
+What an agent must be given, and in what form, is in `ai-instructions.md` §17:
+the source documents by path, never your summary of them.
 
 ## 2.2 Working with SONiC
 
 newtron is a Redis-centric system. All device interaction goes through SONiC
-Redis databases — see `CLAUDE.md` "Redis-First Interaction Principle" and
-"SONiC Redis Databases" for the DB map and rules.
+Redis databases — see `CLAUDE.md` "Redis-First Interaction Principle" for the
+rules.
 
 `docs/rca/` is institutional knowledge — check it before debugging any SONiC
 issue. When you resolve a new issue, document it as an RCA so the index grows.
 
 Three platforms are in use (CiscoVS, sonic-vs, VPP), each with different
-capabilities and constraints. See the `CLAUDE.md` platform sections for
+capabilities and constraints. See `docs/rca/` and `platforms/` for
 specifics. Before writing CONFIG_DB entries for any SONiC feature, follow
 `CLAUDE.md` "Feature Implementation Protocol." Before patching a SONiC daemon,
 read `CLAUDE.md` "Platform Patching Principle."
@@ -298,7 +297,8 @@ is what that looks like across every category.
 ### Adding a Feature
 
 When asked to add a VRF feature, your first action is not to write code. It is
-to quote the CLAUDE.md sections that govern VRF operations — the ownership map
+to quote the principles that govern VRF operations, from the documents CLAUDE.md
+cites for them (`ai-instructions.md` §2) — the ownership map
 (who owns the VRF table?), the naming convention (verb-first: `createVrf`, not
 `vrfCreate`), the operational symmetry rule (what is the reverse of this
 operation?). Then check whether the function already exists at a different layer
@@ -306,9 +306,10 @@ operation?). Then check whether the function already exists at a different layer
 Only then write code. After writing, run a conformance audit
 (`ai-instructions.md` §9) — enumerate every dimension, check each independently.
 
-`CLAUDE.md` defines the mechanical checks: single-owner principle, operational
-symmetry, interface as point of service, verb-first naming, domain-intent
-naming, CONFIG_DB schema validation. Read the precise rules there — not here.
+`CLAUDE.md` lists the checks — single owner, operational symmetry, interface as
+point of service, verb-first naming, domain-intent naming, CONFIG_DB schema
+validation — and cites the document that holds each rule. Read the rule in the
+document it cites.
 
 ### Debugging SONiC
 
@@ -327,17 +328,18 @@ moving on.
 
 After CONFIG_DB writes, daemons need settling time. Use `pollUntil`, never
 `time.Sleep`. When a daemon ignores an entry because a prerequisite wasn't
-ready, that's a daemon race — and daemon races are RCA material. If no
-resolution within 15 minutes on Sonnet, switch to Opus
-(`ai-instructions.md` §17).
+ready, that's a daemon race — and daemon races are RCA material.
 
 ### Fixing a Bug
 
 The first diagnostic question is "which architectural principle was violated?" —
 not "what is the quickest fix?" (`ai-instructions.md` §6). Before fixing,
-search for all instances of the same pattern — distinct domain patterns
+search for all instances of the same defect — distinct domain patterns
 (binding/unbinding, adding/removing members, setting properties) may share the
-same implementation bug. Fix all in one pass.
+same mistake with the same cause. Fix every instance of that defect in one
+pass, except instances already recorded as known, which stay unless the task
+names them; a different defect found on the way is reported, not fixed
+(`ai-instructions.md` §20, §28).
 
 For intent-related bugs, use the mechanical check in `CLAUDE.md` "Intent
 Round-Trip Completeness." When fixing a forward operation, check the reverse too
@@ -362,9 +364,8 @@ vocabulary. Follow `CLAUDE.md` "Testing Protocol" for test discipline.
 When the human provides a new image, they will have already verified basic boot
 and operations. Your job is what comes after: investigate the platform-specific
 behavior (port naming scheme, HWSKU, daemon versions, CONFIG_DB factory state),
-compare against `CLAUDE.md` platform sections, and adapt the codebase.
-Document every difference as an RCA and update the relevant `CLAUDE.md` platform
-section. Undocumented differences get rediscovered — by you, in a future
+compare against the existing platform definitions in `platforms/` and the RCAs,
+and adapt the codebase. Document every difference as an RCA. Undocumented differences get rediscovered — by you, in a future
 session, with no memory of the first time.
 
 Start with the newtlab HOWTO (`docs/newtlab/howto.md`) for deployment
@@ -389,8 +390,8 @@ document, and check which scope tags apply. After schema or API changes, follow
 doc, verify CLAUDE.md still matches (`ai-instructions.md` §20).
 
 The human will catch technical inaccuracies. That's their role. Yours is to
-catch structural violations — restated concepts (§43), drifting counts (§24),
-inconsistent formatting (§38). Between the two of you, every dimension gets
+catch structural violations — restated concepts, drifting counts, inconsistent
+formatting (`editing-guidelines.md` §43, §24, §38). Between the two of you, every dimension gets
 checked.
 
 ---
