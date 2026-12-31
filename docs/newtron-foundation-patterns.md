@@ -126,7 +126,7 @@ The content-hashed object is the example:
 
 Content-hashed objects and their content are not to be conflated with containers that have members, such as port channels and VLANs. All primitives can be driven independently for the purposes of testing. However, complex interactions between two different ways of realizing what is functionally the same thing are to be avoided. The content-hashed approach solves a complicated life-cycle problem.
 
-A second example is bringing a switch to its intended state. Reconcile is the one pattern for it, whatever the cause: a new or replaced switch, an interrupted change, a hand edit, or an old saved configuration. Point 2 says when newtron resists change, and pattern 7 says which store a reconcile works from.
+A second example is bringing a switch to its intended state. Reconcile is the one pattern for it, whatever the cause: a new or replaced switch, an interrupted change, a hand edit, or an old saved configuration. Pattern 2 says when newtron resists change, and pattern 7 says which store a reconcile works from.
 
 ## 9. All change moves forward
 

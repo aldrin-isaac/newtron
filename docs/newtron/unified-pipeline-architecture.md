@@ -199,8 +199,9 @@ intents (steps) each device should have. It is network-level intent.
 `topology.json` is the file form of the Abstract Topology. It is a t0
 mechanism: "it is only for bringing a switch to its intended, fully
 recomputed state, in a build or a rebuild" (`docs/newtron-foundation-patterns.md`,
-pattern 7). It is not where deployed intent is kept. Deployed intent is
-stored on the switch, in its records, where it is authoritative.
+pattern 7). It can store deployed intent for such rebuilds, as with an
+RMA: a device's records are saved into it when a caller asks (§6). The
+records on the switch remain the authority for a switch in service.
 
 The Abstract Topology contains Abstract Nodes. Each device entry in
 `topology.json` specifies ports and steps. When the topology provisioner
@@ -614,10 +615,13 @@ the intent steps, then `SaveDeviceIntents()` writes them to
 2. `SaveDeviceIntents(device, steps)` → update topology.json + persist
    (that device's steps are replaced)
 
-`topology.json` is not a second store of deployed intent. The records on
-the switch support changing a switch while it runs; `topology.json` is used
-for a build or a rebuild (`docs/newtron-foundation-patterns.md`, pattern 7). What a
-rebuild delivers is what was last saved.
+A save is how `topology.json` comes to store deployed intent for a
+rebuild, as with an RMA. The two stores have two jobs
+(`docs/newtron-foundation-patterns.md`, pattern 7): the records on the switch
+support changing a switch while it runs and are the authority for a switch
+in service; `topology.json` is used for a build or a rebuild. What a
+rebuild delivers is what was last saved, so intent deployed after the last
+save is not in it.
 
 **A replaced switch**: When a device is replaced — possibly with a different
 platform — a full Reconcile in topology mode replays the steps

@@ -78,9 +78,10 @@ record is written first — so configuration never lands without the
 receipt that explains it. There is no store in the middle for the
 record to drift away into: no state file about the device, just the
 device, carrying its own receipt. Deployed intent is stored in the
-network, where it is authoritative. (A topology file that lists the
-steps to build a device is a build input offered to orchestrators; it is
-not a record of what a running device has deployed.)
+network, where it is authoritative. (A topology file lists the steps to
+build a device and is offered to orchestrators. It can store deployed
+intent for a rebuild, as with an RMA, when a caller asks for a save; the
+records on a device in service remain the authority for that device.)
 
 That leaves two authorities: the spec — what you
 want — and the device — what is, plus the receipt for what was done.
