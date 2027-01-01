@@ -2,25 +2,33 @@
 
 Principles for writing and editing newtron project documentation, captured from the HLD, LLD, HOWTO, API reference, DESIGN_PRINCIPLES, and GUIDE rewrites (March–April 2026).
 
-**Scope key:** Each guideline is tagged with the document types it applies to.
+**Scope key:** Each guideline is tagged with the document types it applies to. The tag alone decides whether a guideline applies to a document.
 
 | Tag | Applies to |
 |-----|-----------|
-| ALL | DESIGN_PRINCIPLES, HLD, LLD, Device LLD, HOWTO, README, API, GUIDE |
-| DESIGN | DESIGN_PRINCIPLES_NEWTRON.md specifically |
-| HLD | High-Level Design |
+| ALL | Every prose document in the project, of any type, whether or not another row names it |
+| DESIGN | The three principles documents: `newtron-foundation-patterns.md`, `DESIGN_PRINCIPLES.md`, `DESIGN_PRINCIPLES_NEWTRON.md` (§47 says how the three differ) |
+| HLD | High-Level Designs |
 | LLD | Low-Level Design, Device LLD |
-| HLD+LLD | Both design documents |
-| DESIGN+HLD | DESIGN_PRINCIPLES and HLDs |
+| HLD+LLD | HLDs and LLDs |
+| DESIGN+HLD | The three principles documents and HLDs |
 | HOWTO | Operational guides (howto.md) |
 | README | Project and package READMEs |
 | API | HTTP API reference (api.md) |
+| API+LLD | API references and LLDs |
 | GUIDE | Onboarding/kickstart guides (using-claude-with-newtron.md) |
+
+**One exception to the tags: `newtron-foundation-patterns.md`.** It is the owner's own statement and is changed only on the owner's word (§47). No guideline here is a reason to edit it. An editor who finds that it breaks a guideline, or that a statement in it is no longer true, reports that to the owner and leaves the file as it is.
+
+**The pipeline architecture document** (`docs/newtron/unified-pipeline-architecture.md`) is not an HLD. It holds rules that agents act on, and it traces them at function level. Its traces are how it states its rules: what happens, in what order, and through which entry point are all rules, whether they appear in prose or as a line of a trace. The test for a trace line that no longer matches the code is whether any of those three has changed. If none has — a function was renamed, a signature changed, a helper was extracted or inlined — the line is a stale description and is corrected like any other. If one has, it is a difference between a rule and the code, and the trace is never rewritten to match the code. The ALL guidelines apply to it, and so do two parts of the DESIGN guidelines: §11's way of recording a rule the code does not meet, and §47's "exactness outranks force".
+
+**When the guidelines do not settle a case.** If two guidelines give different answers for the edit in front of you, or none gives one, do not pick. Make the smaller change, and report the collision or the gap with the case that showed it ([`ai-instructions.md` §28](ai-instructions.md)).
+
+**Section numbers.** A bare `§N` or `#N` in this file is a guideline of this file. A section of any other document is written with the document's name, except inside a quoted example, where the number belongs to the document being quoted.
 
 ### Quality tiers
 
-Not all documents carry the same prose weight. The principles below are
-universal; the quality bar is tiered.
+The tier describes a document's register. It is not a rule: no guideline is switched on, off or relaxed by it, and the tags alone decide what applies.
 
 | Document type | Quality tier | Notes |
 |---------------|-------------|-------|
@@ -28,16 +36,14 @@ universal; the quality bar is tiered.
 | HLDs | High | Explain the shape of the system; motivate every structural choice. |
 | RCAs | High | The reader needs to understand *why* the failure happened, not just *what*. |
 | GUIDEs | High | Orient both readers (human and AI); every sentence either orients or points to an authoritative doc. |
+| DESIGN_PRINCIPLES_NEWTRON | Standard | A reference: code names, tables and "State today". Precision over eloquence; every name checked against the code. |
 | LLDs | Standard | Precision over eloquence; method signatures matter more than prose. |
 | HOWTOs | Standard | Clarity and correctness; step-by-step accuracy over narrative arc. |
 | README | Standard | Concise orientation; don't over-explain. |
 | API | Standard | Route, method, params, response, example. |
+| CLAUDE.md | Standard | A derivative (§43): brief, exact, and cited. |
 
-"Highest" means every guideline applies at full strength. "High" means all
-guidelines apply, but prose economy is valued over extended narrative.
-"Standard" means voice, metaphor, and anti-pattern rules apply; the reader
-experience rules (lean forward, illuminate) apply where natural but are not
-forced.
+`newtron-foundation-patterns.md` has no tier: it is not edited under these guidelines (above).
 
 ## 1. Examples Must Be Type-Valid — ALL
 
@@ -166,7 +172,27 @@ When code defines types, constants, or interfaces that aren't wired up yet, the 
 
 Separate "exists in code" from "enforced at runtime." If a permission system has types but no enforcement, say both things.
 
-This applies everywhere. HOWTOs that say "run X to enable Y" when Y isn't actually wired up are worse than LLD inaccuracies — users will follow the steps and wonder why nothing works.
+The principles documents are where this is easiest to get wrong, because a principle states what is intended. A difference between a rule and the code is written down in two places: `DESIGN_PRINCIPLES_NEWTRON.md` says what the code does, under **State today** in the section for that rule, and `DESIGN_PRINCIPLES.md` says plainly, beside the rule, that it is not yet met. The reference carries the detail; whatever `DESIGN_PRINCIPLES.md` says beyond the plain statement must be kept in step with it (§46). A rule with a difference and neither statement reads as working code. These status notes are not the re-explanation §4 forbids.
+
+- **Where the pipeline architecture document states the rule,** in prose or in a trace, it carries its own statement beside that place — whether it is the rule's only home or a principle states the same rule too.
+- **Where one of these statements exists and another does not,** the difference is already recorded. An agent whose task covers a document that lacks its statement first checks in the code that the difference is still there, then adds the statement; nothing is reported. If the difference is gone, the statement that remains is the stale one, and it is handled as a "State today" note that is no longer true (below). Any other agent leaves it, including an agent whose task covers only a document that already has it.
+- **In the reference, what decides is the kind of difference, not the kind of sentence.** When a sentence, a list item or a table cell no longer matches the code, ask what moved in the code.
+  - *Only what things are called in the code* — a function, a constant or a file was renamed or moved, and the system does what it did. Correct the text. This also covers a table of names that is missing an entry. A key the system writes to a device is not a name in this sense: a changed key is a change in what the system does.
+  - *What the system does* — what happens, what is refused, in what order, to which rows, under which keys, with what values. Do not rewrite the text to match the code, even where the same sentence also carries a code name. Treat it as a rule the code does not meet. Check whether `DESIGN_PRINCIPLES.md` or `newtron-foundation-patterns.md` states the same rule: start with the principle the section's first line names, and with any other sections it names, then search `DESIGN_PRINCIPLES.md` for the rule itself. If one does, this is an ordinary difference between that rule and the code. If none does, the reference section is the rule's only home, and the statement is written once, under **State today** in that section.
+  - *A "State today" note that is no longer true.* Read the code first. If the gap the note records has closed, remove the note. If the code now does something the note does not say — the gap has widened, or moved — that is a new difference nothing records: write it down and report it, as below. A note is never just reworded to match the code without that check.
+  - *A step for working in the code* ("when adding an operation: …"). A name in it that changed is corrected. A step that the code's own operations do not follow is not weakened to fit them: the editor cannot tell whether the step or the code is right. Leave it and report.
+  - *If you cannot tell which it is,* it is the second.
+- **Operator-facing documents say what works today** — HOWTOs and API references. Where a rule asks for behaviour the code does not yet have, they describe the code as it is, and may add that the rule asks otherwise, with a citation. An agent whose task is to edit one corrects a sentence that promises behaviour the code does not have; it does not leave it standing until the gap is closed. The rule is untouched.
+- **In an HLD or an LLD,** a present-tense account of the code that has gone stale is corrected the same way. A sentence that states a requirement on the design or the code ("the server must never hold the lock across a call") is not: the editor cannot tell from the text whether the sentence or the code is right. Report it and change neither ([`ai-instructions.md` §20](ai-instructions.md), "When a sentence fits neither kind cleanly").
+- **None of this holds a sentence against a change the owner asked for.** When the task is itself the change in behaviour, the text that described the old behaviour is brought up to date as [`ai-instructions.md` §20](ai-instructions.md) says, and a rule in a rule document is rewritten only in the owner's words.
+
+An agent whose task is to edit one of the documents where such a difference is written down — `DESIGN_PRINCIPLES.md`, the reference, or the pipeline architecture document — and who comes upon a difference that nothing records, does three things:
+
+1. Verifies it in the code — reads the function concerned, not a search result ([`ai-instructions.md` §26](ai-instructions.md)).
+2. Writes the statement that belongs in each document its task covers, and no other. An agent editing only the reference writes the "State today" entry and leaves `DESIGN_PRINCIPLES.md` alone; the second bullet above covers the missing half. The statements say what the code does; they do not change the rule.
+3. Reports the difference to the owner ([`ai-instructions.md` §28](ai-instructions.md)), who decides whether the code or the rule moves.
+
+An agent on any other task reports the difference and writes nothing ([`ai-instructions.md` §20](ai-instructions.md)). The rule itself is never reworded to fit the code. `newtron-foundation-patterns.md` is not touched (above).
 
 ## 12. The Difference Between Good and Great Is Connective Tissue — ALL
 
@@ -255,7 +281,7 @@ The writer's mental model of the code is unreliable. During the API reference wr
 - A `CleanupSummary` type was documented as returned by the cleanup endpoint, but the handler discards it
 - A delete endpoint was documented as returning 404, but the error type maps to 500
 
-**Rule:** After writing any document that makes claims about code behavior, dispatch a separate audit that reads both the document and the source files side by side. The auditor must have the source code open — not just the document and a memory of the code. Self-review is not a substitute.
+**Rule:** After writing or rewriting a document, or a whole numbered section of one, that makes claims about code behavior, dispatch a separate audit that reads both the document and the source files side by side. For an edit smaller than a section, check each claim you wrote against the code yourself. One case overrides the size test: after a schema or API change (renamed fields, new types, changed CLI flags), CLAUDE.md's Documentation Freshness Protocol applies to every document touched, whatever the size of the edit. The auditor must have the source code open — not just the document and a memory of the code. Self-review is not a substitute.
 
 ## 18. One Example Response Teaches More Than Ten Type Tables — API
 
@@ -284,7 +310,7 @@ The API reference is not an LLD appendix or a HOWTO variant. It occupies its own
 
 An API reference that reads like an LLD (too much internal detail) or a HOWTO (too much procedural context) fails its reader. The API reader wants: route, method, parameters, request body, response shape, status codes, and one example. They do not want: why the actor model exists, how the SSH connection is cached, or what CONFIG_DB tables are written.
 
-The API reference should include a workflow section (§2 Typical Workflow) that shows the operational sequence — but this is the API's equivalent of a HOWTO's "getting started," not a replacement for the per-endpoint reference.
+The API reference should include a workflow section (in `api.md`, "Typical Workflow") that shows the operational sequence — but this is the API's equivalent of a HOWTO's "getting started," not a replacement for the per-endpoint reference.
 
 ## 21. "Array of X" Is a Precision Failure — API
 
@@ -324,7 +350,7 @@ Don't write "56 actions" or "20 scenarios" in prose unless the number is stable 
 
 During the newtrun HOWTO rewrite, "56 actions" was accurate for `StepAction` constants but wrong for `newtrun actions` output (55 — one action had no metadata entry). The number looked authoritative, invited no verification, and would have been wrong the moment someone added or removed an action.
 
-**Rule:** Prefer "all actions" or "use `newtrun actions` for the full list" over embedding a specific number. If a count adds genuine value (e.g., "5 built-in health checks" in an architecture discussion), pin it to the source: "5 built-in health checks (see `health_ops.go`)" so a future editor knows where to verify.
+**Rule:** Prefer "all actions" or "use `newtrun actions` for the full list" over embedding a specific number. If a count adds genuine value (e.g., "5 built-in health checks" in an architecture discussion), pin it to the source: "5 built-in health checks (see `health_ops.go`)" so a future editor knows where to verify. A count that introduces a list in the same passage ("three things follow:") is pinned by the list.
 
 ## 25. HOWTO Sections Must Be Operationally Complete — HOWTO
 
@@ -454,13 +480,13 @@ ASCII diagrams in documentation must be generated from a source file using Graph
 
 **Workflow:**
 
-1. Create a DOT source file in `docs/diagrams/` (e.g., `system-overview.dot`)
+1. Create a source file in `docs/diagrams/`: DOT (e.g., `system-overview.dot`), or Graph::Easy's native syntax (`.ge`) when DOT cannot express the layout
 2. Render with Graph::Easy:
    ```
    PERL5LIB=~/perl5/lib/perl5 ~/perl5/bin/graph-easy --from=dot --boxart < docs/diagrams/system-overview.dot
    ```
 3. Paste the rendered output into the markdown document
-4. Commit both the `.dot` source and the updated markdown
+4. Commit both the source file and the updated markdown
 
 Install Graph::Easy with `make tools` (works on Linux and macOS — requires Perl, which ships with both).
 
@@ -477,8 +503,8 @@ Install Graph::Easy with `make tools` (works on Linux and macOS — requires Per
 - Edge port hints via Graph::Easy attributes (`start:`, `end:`) when default routing is unclear
 
 **Rules:**
-- Every diagram in markdown must have a corresponding `.dot` source in `docs/diagrams/`
-- Never hand-edit rendered output — if the layout is wrong, fix the `.dot` source and re-render
+- Every diagram in markdown must have a corresponding source file (`.dot` or `.ge`) in `docs/diagrams/`
+- Never hand-edit rendered output — if the layout is wrong, fix the source file and re-render
 - Words in boxes and on edge labels must have at least 3 characters of clearance from the nearest box edge
 
 ## 33. Metaphors Must Be Domain-Accurate, Not Just Evocative — HLD+LLD
@@ -509,26 +535,27 @@ The most common offender in this project is "CLI":
 | shell | the operator's local shell, a remote SSH session to a device, a container shell | "device shell", "local shell" |
 | config | CONFIG_DB entries, YAML spec files, newtron server configuration | "CONFIG_DB entries", "spec files", "server config" |
 | API | the newtron engine's HTTP API (inside newt-server), SONiC REST API, SAI API | "newtron API", "SONiC REST API", "SAI API" |
-| configDB | The device's Redis CONFIG_DB (DB 4), newtron's intent-derived typed view rebuilt from intent replay | "device CONFIG_DB" or "Redis CONFIG_DB" (the actual Redis store), "projection" (newtron's typed view) |
+| configDB | The device's Redis CONFIG_DB (DB 4), newtron's intent-derived typed view rebuilt from intent replay | For the Redis store on the device: "device CONFIG_DB", "Redis CONFIG_DB" or "actual configuration". For what newtron computes the device should hold: "projection", "expected state" or "expected configuration" |
 | node | A SONiC device (VM or switch), the `Node` Go struct, a DAG vertex | "device" or "switch" (physical), "`Node`" (Go struct), "DAG node" or "intent node" (graph) |
 | interface | A network port (Ethernet0), the `Interface` Go struct, a Go behavioral contract | "network interface" or "port" (physical), "`Interface`" (Go struct), "Go interface" (contract) |
-| intent | A `NEWTRON_INTENT` CONFIG_DB record, the abstract design goal expressed in specs | "intent record" (CONFIG_DB), "spec intent" or "design intent" (abstract) |
+| intent | What the operator wants the network to do, the definitions in the spec files that write it down, a `NEWTRON_INTENT` CONFIG_DB record | "intent" alone only for what the operator wants; "intent specification" or "spec" (the spec files); "deployed intent" or "intent record" (the records on a device) |
 | service | A newtron service spec + lifecycle, a SONiC daemon / systemd unit | "newtron service" or "service spec", "SONiC service" or "daemon" |
 | pipeline | The newtron write/read/export/delivery/verification pipeline, a Redis MULTI/EXEC batch | "write pipeline" / "delivery pipeline" (architecture), "Redis pipeline" (wire protocol) |
 | validation | YANG schema validation (rejects invalid entries), precondition checks (rejects invalid state), newtrun step field validation (rejects invalid YAML) | "schema validation", "precondition check", "step validation" |
 | state | STATE_DB (Redis DB 6), newtrun run state (`state.json`), device CONFIG_DB contents | "STATE_DB", "run state" or "suite state", "device state" or "CONFIG_DB state" |
-| composite | A composite operation (an operation composed of primitives — ApplyService, SetupDevice), the projection's atomic-replacement delivery mechanism (`ReplaceAll`, formerly `CompositeOverwrite`) | "composite operation" (orchestration), "full reconcile" or "topology-mode reconcile" (delivery via `ReplaceAll`) |
+| composite | A composite operation (an operation composed of primitives — ApplyService, SetupDevice), the projection's whole-device delivery mechanism (`ReplaceAll`) | "composite operation" (orchestration), "full reconcile" (delivery via `ReplaceAll`) |
+| rebuild | Rebuilding a switch (bringing it back to t0), recomputing the projection in memory | "rebuild of the switch" or "rebuild of the device"; "projection rebuild" or "recomputing the projection" |
 | profile | Device identity (`NodeSpec`), a QoS spec, a WRED CONFIG_DB entry | "node spec", "QoS policy", "WRED profile" |
 | lock | Device distributed lock (Redis SETNX in STATE_DB), newtrun suite lock (PID file) | "device lock", "suite lock" |
 | port | A network interface (Ethernet0), an SSH/TCP management port number | "network port" or "data port", "SSH port" or "management port" |
 
-**Rule:** Never use a bare overloaded term. On first use in a section, use the fully qualified form. Subsequent uses in the same paragraph may use the short form if the referent is unambiguous from context — but when in doubt, qualify again.
+**Rule:** Qualify an overloaded term wherever a reader could take it in another of the table's meanings. Where the sentence around it leaves only one meaning possible ("apply a service to Ethernet0"), the bare word stands. Any qualified form that removes the doubt is acceptable, whether or not the table lists it, and the forms the table lists for one meaning are interchangeable. When in doubt, qualify.
 
 **Test:** For every bare overloaded term in a document, ask: "if the reader's mental model is SONiC-first (not newtron-first), which meaning would they assume?" If the answer differs from the intended meaning, the term needs qualification.
 
 This is not pedantry — it is a prerequisite for precision (#2). A sentence like "the CLI reads CONFIG_DB" is factually different depending on whether "CLI" means newtron (which reads via Redis over SSH tunnel) or SONiC (which reads via `sonic-cfggen` or `redis-cli` locally). The reader who assumes the wrong meaning builds the wrong mental model, and no amount of subsequent precision can fix a wrong foundation.
 
-The `configDB` overloading is especially dangerous because newtron has two co-existing representations: the device's Redis CONFIG_DB (the actual store on a SONiC device, accessible via the SSH tunnel) and newtron's projection (the typed view rebuilt from intent replay, which serves as the decision substrate for all newtron logic). In online mode, both exist and drift detection compares them. In offline (topology) mode, only the projection exists. "configDB contains the device state" is true in different ways depending on which is meant — one is the wire-protocol Redis hash; the other is newtron's intent-derived view. The qualified forms ("device CONFIG_DB" vs "projection") prevent the reader from assuming one when the other is meant.
+The `configDB` overloading is especially dangerous because newtron has two co-existing representations: the device's Redis CONFIG_DB (the actual store on a SONiC device, accessible via the SSH tunnel) and newtron's projection (the typed view rebuilt from intent replay, which serves as the decision substrate for all newtron logic). In online mode, both exist and drift detection compares them. In offline (topology) mode, only the projection exists. "configDB contains the device state" is true in different ways depending on which is meant — one is the wire-protocol Redis hash; the other is newtron's intent-derived view. The qualified forms in the table's configDB row prevent the reader from assuming one when the other is meant.
 
 ## 35. Lead with Universal Truths, Not Feature Descriptions — HLD
 
@@ -571,14 +598,23 @@ or preview of a later one.
 **Bad:** "The opening described the structural problem." "As mentioned in the
 previous section..." "This section will show..."
 
-**Good:** Forward references to specific sections ("§15 details the symmetric
-teardown mechanism") — these tell the reader *where to go*, not *what they already
-read*. They are navigation, not narration.
+**Good:** A pointer to a place: a specific section by number, forward or back,
+carrying at most a one-sentence claim ("§15 details the symmetric teardown
+mechanism", "expected state is re-derived on every projection rebuild (§21)"),
+or, within one section, "above", "below" or "at the end of this section". This
+is navigation, and it is exactly what §4 asks for when a section needs an idea
+that another section owns.
 
-The distinction: a forward reference says "go here for depth." A back-reference
-that summarizes what the reader just read is padding — it signals that the current
-section cannot make its case without borrowing from the last one. If §3 depends
-on the opening to make sense, §3 is incomplete.
+The distinction is between pointing and narrating. A pointer says "go here for
+this." A sentence that recounts the document — what the opening said, what the
+reader has just read, what this section is about to do — is narration, and it
+signals that the section cannot make its case on its own. If a document's third
+section depends on its opening to make sense, that section is incomplete.
+
+Two places are exempt: the front matter before a document's first numbered
+section, which may say how the document is organized, and the paragraph that
+opens a Part (§38), which may say what the Part covers and how it relates to
+the Parts around it.
 
 **Test:** Delete every sentence that references "the opening," "the previous
 section," or "as we discussed." If the section still makes its argument, the
@@ -587,25 +623,31 @@ stand alone.
 
 ## 38. Structural Consistency — ALL
 
-If sections end with `---` separators, *every* section ends with one. If Parts
-open with a transition paragraph, *every* Part opens with one. If subsections
-use `###`, no subsection uses `**bold text**` as a heading substitute.
+If sections end with `---` separators, *every* section ends with one. If
+subsections use `###`, no subsection uses `**bold text**` as a heading substitute.
 
 Inconsistency in structure signals inconsistency in thought. The reader should
 never wonder "is this a subsection or just bold text?" or "did the author forget
 the separator?"
 
 Rules:
-- **Separators**: pick a pattern and enforce it everywhere. DESIGN_PRINCIPLES
-  uses `---` after every numbered section. No exceptions.
+- **Separators**: pick a pattern and enforce it everywhere within a document.
+  `DESIGN_PRINCIPLES.md` uses `---` after every numbered section, no exceptions.
+  `DESIGN_PRINCIPLES_NEWTRON.md` separates its Parts, not its sections.
 - **Heading levels**: `##` for numbered sections, `###` for subsections within
-  them. Never use `**bold**` as a heading substitute.
-- **Part transitions**: every Part heading is preceded by `---` and a blank line.
-  Every Part gets a transition paragraph that connects what came before to what
-  comes next.
+  a numbered section or within an unnumbered top-level section. Never use
+  `**bold**` as a heading substitute. A heading substitute is a bold line that
+  titles several paragraphs after it. Two things are not heading substitutes
+  and are kept as they are: a fixed field label that recurs from section to
+  section (`**In newtron.**`, `**State today.**`, `**Rule:**`, `**Test:**`,
+  `**Bad:**`, `**Good:**`), and a bold lead-in ending in a colon that
+  introduces the single list or block directly below it.
+- **Parts**: a Part is any top-level (`#`) heading that groups numbered
+  sections, whatever it is called and at whichever level of grouping. Every Part
+  heading is preceded by `---` and a blank line. A Part may open with a
+  paragraph saying what it covers.
 - **Consistent formatting of lists, tables, and code blocks** within a document.
-  If one table uses `|` alignment, all tables do. If one code block has a language
-  tag, all code blocks do.
+  If one table uses `|` alignment, all tables do.
 
 ## 39. Ground Abstractions Before Identifying Them — DESIGN
 
@@ -636,7 +678,7 @@ When a project gives a specific meaning to a general industry term, define the
 mapping explicitly on first use. The reader arrives with their own definition;
 the document must intercept it before they read further under a false assumption.
 
-newtron's "Provisioning" means specifically CompositeOverwrite — full-device
+newtron's "Provisioning" means specifically a build — full-device
 replacement, Day-1. But a reader from the industry might use "provisioning" to
 mean anything from deploying a VM to applying a service to configuring a
 circuit. Without the bridge, they apply their own definition and get confused
@@ -647,8 +689,9 @@ term, add a brief parenthetical or em-dash clause that maps to industry
 vocabulary. The mapping is subordinate to the definition — the reader sees the
 project's term first, then the bridge to their world.
 
-**Good:** "**Provisioning** — Day-1, build provisioning — is the one operation
-where intent replaces reality entirely."
+**Good:** "**Provisioning** — Day-1, build provisioning — is an operation where
+intent replaces what the device holds in the tables the system owns." The bridge
+also ties the word to the owner's own term for the same thing, a *build* (§47).
 
 **Bad:** Defining "Provisioning" without mentioning Day-1, then using it 40
 more times, leaving the reader to guess whether it means the same thing they
@@ -666,10 +709,10 @@ meaning, auditing the definition site is not enough. Every occurrence in the
 document must be checked — the word may have slipped back to its general meaning
 in a sentence written before the specific definition was established.
 
-During the DESIGN_PRINCIPLES review, "provisioning" was precisely defined in §1
-(CompositeOverwrite, full-device replacement). But in §15, a sentence read "if
+During the DESIGN_PRINCIPLES review, "provisioning" was precisely defined in
+that document's §1 (a build: full-device replacement). But in its §15, a sentence read "if
 an orchestrator provisions three interfaces" — using "provisions" to mean
-"applies services to," contradicting the §1 definition. The definition was
+"applies services to," contradicting the definition in its §1. The definition was
 correct; a downstream usage was not.
 
 **Process:**
@@ -700,9 +743,10 @@ A terminology change in one document does not automatically propagate to all
 documents and code. Different contexts may use the same concept for different
 purposes, and the old term may be the correct one in its original context.
 
-DESIGN_PRINCIPLES renamed "physical mode" / "abstract mode" to "online mode" /
-"offline mode" because the thesis is about intent (inherently offline) being
-actualized (brought online). This framing serves the document's purpose —
+DESIGN_PRINCIPLES names the Node's states by its relation to a device ("offline",
+"connected", "actuated"), where older text said "physical mode" / "abstract
+mode", because the thesis is about intent (inherently offline) being actualized
+on a device. This framing serves the document's purpose —
 explaining *why* the Node unifies intent and reality. But in Go code comments
 and implementation docs, "abstract Node" is the correct term — it describes the
 *representation* (an abstraction of a physical device), not a mode of operation.
@@ -710,25 +754,55 @@ The conceptual distinction between a device and its abstract representation is
 the point in implementation context; the online/offline framing is the point in
 thesis context.
 
-**Rule:** Before propagating a terminology change, ask: does the new term serve
-this context's purpose better than the old one? A thesis document explains *why*;
-implementation docs explain *what* and *how*. The same concept may need different
-names in different contexts because the reader is asking a different question.
+**Rule:** A terminology change reaches the documents the task names, and no
+others. Before carrying it further on your own, ask: does the new term serve
+that context's purpose better than the old one? A thesis document explains
+*why*; implementation docs explain *what* and *how*. The same concept may need
+different names in different contexts because the reader is asking a different
+question. Where a task names documents broadly ("in the docs") and the new term
+is wrong for one document's purpose, leave that document as it is and say so.
+
+**Three cases, told apart by what the task says.**
+
+- **A rename retires a name from the project.** The task says the concept is
+  now called something else *in the code as well as the documents*. The old name
+  goes everywhere, and [`ai-instructions.md` §5](ai-instructions.md) governs:
+  zero surviving occurrences.
+- **A document takes a term for its readers.** The task says to use a term in a
+  document, or in the documents, and says nothing of the code. Replace the word
+  in the documents named, and leave the code and the other documents as they
+  are — with one exception: a derivative (§43) that quotes a sentence you
+  changed is updated to match its source. If the code uses the displaced word
+  as its name for the thing, the two are then different names for one concept,
+  and that is allowed when the mapping is written down in one place: for
+  newtron, the "Names used here" paragraph of `DESIGN_PRINCIPLES_NEWTRON.md`.
+  Add the mapping there if it is missing. This arrangement is the *declared
+  pair* that `ai-instructions.md` §13 allows.
+- **Nothing was asked.** An editor who merely notices two words for one thing
+  does not replace either. The interchangeable forms §34 lists are not a
+  defect; any other pair is reported.
+
+When a task says "use X instead of Y" and does not say whether the code's name
+changes, it does not: that is the second case.
 
 **Signs of overcorrection:**
 - Code comments that say "offline Node" where the reader needs to understand
   it's an *abstraction* of a physical device
-- Implementation docs that say "online mode" where the reader needs to
-  understand the Node is *connected* to Redis
+- Implementation docs that use a thesis word for a state where the reader
+  needs to understand the Node is *connected* to Redis
 - Renaming function names or API symbols to match thesis vocabulary (symbols are
   stable interfaces, not prose)
 
 ## 43. Derivative Documents Reference, Never Restate — ALL
 
-Any document that summarizes or references content from another document is a
-derivative. Derivatives must cite their source, not reproduce it. This applies
-to guides, to CLAUDE.md, and to any document that describes content whose
-canonical home is elsewhere.
+A derivative is a document whose job is to summarize or point into other
+documents. There are two kinds: CLAUDE.md and the guides. This guideline binds
+those and no others. A document that states its own subject and cites another
+for support is not a derivative: `DESIGN_PRINCIPLES.md` is not a derivative of
+`newtron-foundation-patterns.md`, and the reference is not a derivative of
+`DESIGN_PRINCIPLES.md` (§47 divides those three). HOWTOs and READMEs are not
+derivatives either; §4 says how far they may restate. Derivatives must cite
+their source, not reproduce it.
 
 **Why:** Restated content drifts from its source. When the source changes,
 the derivative becomes a stale secondary source that contradicts the authority.
@@ -738,18 +812,40 @@ automatically (like CLAUDE.md), consuming budget that could be used for
 original content.
 
 **Rules:**
-- Never reproduce a concept that has a canonical home in another doc. State the
-  concept's name, summarize it in one or two sentences, and cite the source by
+- A derivative states a rule; it does not reproduce the source's treatment of
+  it. *Reproducing* means carrying over the source's reasons, examples,
+  mechanics or history. Those stay in the source, and the derivative cites it by
   document and section number.
-- Full text belongs in the authoritative source. Derivatives carry brief summaries
-  and pointers.
+- **A summary of a rule is the rule itself and nothing more:** what must be done,
+  in which case, and where it stops. Use the source's own sentences for it
+  wherever they fit — quoting the rule is not reproduction, and rewording it is
+  how it gets washed out: the summary keeps the headline and drops the case and
+  the limit, and a reader who acts on the summary acts on a different rule.
+- **Do not coin a short label to stand for a rule.**
+- **When the rule does not fit, point.** If the rule cannot be given with its
+  case and its limit — because the source needs more than a few sentences to
+  state them — give the rule's name and the citation and state nothing. A pointer
+  misleads no one. This matters most in CLAUDE.md, which every coding session
+  loads and few sessions check against its sources.
+- **Two more things a derivative may carry from a source,** each with a
+  citation: a status note that a rule is not yet met in the code, in a clause;
+  and a table or list of facts that its readers need at hand in every session
+  (an ownership map, a list of entry points). §46 keeps both in step with their
+  source.
 - Original content — procedures, collaboration patterns, tracking lists, mechanical
   checks that extend a principle — belongs in the derivative if it has no canonical
   home elsewhere.
+- **This guideline governs what is written or edited from now on.** A passage
+  already in CLAUDE.md that carries more than it allows stays until trimming it
+  is the task. Until then §46 keeps it true: when its source or the code
+  changes, the passage is updated, not removed.
 
 **Test:** For every paragraph, ask: "does this content have a canonical home in
-another document?" If yes, it should be a brief summary with a citation, not a
-reproduction. If no, it belongs here.
+another document?" If no, it belongs here. If yes, it must be one of four
+things, with a citation: the rule alone in the source's words, a pointer, a
+status note, or a table of facts needed at hand. Then, for each
+rule stated: could a reader who never opens the source tell which cases it
+covers and which it does not? If not, it is a pointer's job.
 
 ## 44. Dual-Audience Structure — GUIDE
 
@@ -785,24 +881,135 @@ invent hypothetical failure modes to fill out a list.
 
 ## 46. Paired Documents Change Together — DESIGN
 
-A concept document and its applied twin — `DESIGN_PRINCIPLES.md` and
-`DESIGN_PRINCIPLES_NEWTRON.md` — are one work in two registers (§43 governs which
-owns what). A change to one is not complete until the other carries its
-counterpart: a corrected claim, a relabeled principle, a dropped count, an
-updated ownership map. The crosswalk test (`TestPrinciplesCrosswalk`) enforces
-that a *mapping* between the two exists; it does not enforce that the two
-*agree*. So a fix can land in the concept doc, pass the crosswalk, and leave the
-twin a stale secondary source contradicting its own parent.
+`DESIGN_PRINCIPLES.md` and `DESIGN_PRINCIPLES_NEWTRON.md` are a pair with a fixed
+division (§47): the first states each principle, the second names the code that
+carries it out and records where the code falls short. `newtron-foundation-patterns.md`
+stands above both, CLAUDE.md summarizes both, and the pipeline architecture
+document states some of the same rules. A change to any of them is
+not complete until the others have been checked:
 
-**Rule:** when you edit one of the paired docs, audit the other in the same
-change for the corresponding edit — content, labels, counts, and cited facts,
-not just the section mapping. Treat "I updated the principles doc" as half-done
-until the twin is checked.
+- **A principle changes** — its rule, or the wording of its rule → read the
+  reference's section for it. The code named
+  there may no longer carry the principle out. That is a difference between a
+  rule and the code: write the statements of it as §11 says, in the documents
+  the task covers. It is never a
+  reason to soften the principle.
+- **The code changes** → update the names and tables in the reference, any
+  table or example in `DESIGN_PRINCIPLES.md` that lists the thing changed, and
+  any trace in the pipeline architecture document that shows the code you
+  changed (search each for the name of what you changed, and of what calls
+  it). What "update" means depends on what moved, as §11 and the note on the
+  pipeline document say: a name or a restructuring is corrected; a change in
+  what the system does is not written in on the editor's own reading. If the
+  change closes a recorded gap, remove every statement of it: the "State today"
+  entry in the reference, every statement of it in `DESIGN_PRINCIPLES.md` (a gap
+  may be stated in more than one section; search for it), any statement of it
+  in the pipeline architecture document, and any note of it in CLAUDE.md. If `newtron-foundation-patterns.md` also records the gap,
+  tell the owner; do not edit that file.
+- **A label changes** → the reference's summary table gives every section that
+  maps to the principle the same label. A different label there is a defect, not
+  a judgement call.
+- **A foundation pattern is added, removed, renumbered or retitled** (by the owner)
+  → every line in `DESIGN_PRINCIPLES.md` that names a foundation pattern or that
+  document's other headings (search for "foundation pattern"), and CLAUDE.md.
+- **A principle is added.** In both documents the new section takes the next
+  number at the end, and existing numbers never change. Code comments and other
+  documents cite the numbers of both, often as `DESIGN_PRINCIPLES §N` without
+  saying which of the two is meant, so no search finds every citation. A
+  renumbering of either document is done only when the owner asks for it, as a
+  task of its own.
+- **CLAUDE.md** is checked in every one of these cases (§43).
+- **The pipeline architecture document** is checked whenever a principle's rule,
+  title or number changes. It states many of the same rules without citing a
+  number, so search it for the rule's own key terms as well as for the number.
+  The titles it quotes may be older than the principle's current title, so a
+  search for the title alone proves nothing. What it says about a principle is not edited as part of this
+  check; a disagreement between it and the principle is reported.
 
-**Test:** for every claim, label, or count you changed in one doc, grep the other
-for its counterpart. If the counterpart exists and still says the old thing, the
-change is incomplete.
+`pkg/conformance` enforces part of this: `TestPrinciplesCrosswalk` checks that
+the mapping between the two documents exists and is complete, and
+`TestEnforcementLedger` checks that each reference row names how it is enforced.
+Neither checks that the two documents *agree*, and neither checks the labels —
+the label check is the script in CLAUDE.md's sweep recipe.
+
+**Test:** for every claim, label, or count that changed — in a document or in the
+code a document describes — grep the other documents named above for its
+counterpart. If the counterpart exists and still says the old thing, the change
+is incomplete. Correct it where your own change made it untrue, or where the
+task covers the document it stands in; a counterpart in a document outside the
+task, made untrue by someone else's earlier change, is reported.
 
 This is earned: an editorial pass corrected the concept doc's summary-row
 wording, several principle labels, a section count, and an ownership map — and
 none reached the twin until a separate audit found the divergence.
+
+## 47. The Principles Documents Are Written for Coding Agents, in the Owner's Words — DESIGN
+
+The three principles documents are read mostly by coding agents, which act on
+what a sentence says and cannot ask what it meant. Each has one job:
+
+| Document | Holds | Kind ([`ai-instructions.md` §20](ai-instructions.md)) |
+|---|---|---|
+| `newtron-foundation-patterns.md` | What newtron is for, as the owner states it | Rules |
+| `DESIGN_PRINCIPLES.md` | Each principle: the rule, its reasons, its limits, and one plain sentence wherever the rule is not yet met | Rules |
+| `DESIGN_PRINCIPLES_NEWTRON.md` | For each principle: the packages, functions, tables and tests that carry it out, and under **State today** the code that does not yet do it. It may also give a developer the steps for carrying a principle out in this code ("when adding an operation: …"); the principle's reasons and limits are not repeated | Mixed. What it calls things is a description, corrected when stale. What it says the system does is treated as a rule. §11 gives the test |
+
+A name in the reference that no longer exists in the code is a defect in the
+reference, never a licence to create the thing.
+
+**Rules:**
+
+- **`newtron-foundation-patterns.md` is changed only on the owner's word** — all of it,
+  including the passages its closing section records as not the owner's. An
+  addition goes in as the owner stated it, edited for grammar at most, and the
+  closing section is updated to say what in the addition is not the owner's.
+- **A sentence that carries the owner's statement uses the owner's terms.** A
+  sentence written to carry a statement
+  from `newtron-foundation-patterns.md` into a principle quotes it or uses its terms; it
+  does not replace them with a neater phrase of the editor's. Words already in
+  `DESIGN_PRINCIPLES.md` that differ from the owner's are replaced only when
+  that is the task (§42).
+- **No label stands in for a rule.** A coined name ("self-sufficient records",
+  "reference-aware reverse") is not a rule: two readers expand it two ways.
+  State the rule in full sentences — what must be done, in which case, and where
+  it stops — and use a name only after the rule it names has been stated in the
+  same document, or with a citation to where it is stated. A section title is
+  such a name: the section under it states the rule.
+- **Exactness outranks force.** §35 and §36 are HLD guidelines and do not apply
+  to these three documents. Passages here that are written with conviction, and the
+  identification sentences §39 covers ("The Node *is* the device"), are kept
+  only as far as they are exact. A forceful sentence that claims more than the
+  rule is a false rule, and an agent will follow it. Where the forceful version
+  and the exact version differ, write the exact one (§2).
+- **Every section of `DESIGN_PRINCIPLES.md` opens with its framing lines.** Every
+  section has a first line in italics that places it against
+  `newtron-foundation-patterns.md`: it names the foundation pattern or patterns the principle
+  serves, or the cross-pattern rule it serves, or says that the principle is not a
+  foundation pattern. A section labelled as a practice has a second line, which names the
+  established practice it applies and, after **Narrower here**, where newtron
+  applies less than the general practice does — so that an agent does not import
+  the rest of the practice.
+- **A new example in `DESIGN_PRINCIPLES.md` is described in words**, so that it
+  still reads true after a rename. Where a name helps the reader find the thing,
+  add the most durable name available: an operation's name (`create-vlan`)
+  before an exported Go name, and an exported name before an unexported one.
+  The reference is where code names are listed in full. Names already in the
+  document are rewritten to this order only when that is the task; when one of
+  them changes in the code, §46 applies.
+- **An example must conform to the principle it illustrates**, and every code
+  name, in either document, must exist as written. Check each against the code
+  when writing it.
+- **What is not decided is said to be not decided.** Where the owner has left a
+  question open, the document says so in plain words. Do not fill the gap with a
+  design.
+
+Numbering is governed by §46.
+
+**Test (for a section of `DESIGN_PRINCIPLES.md`):** give the section to a reader
+who knows nothing else about newtron and ask what they would do in a concrete
+case the rule covers and in one it does not. If they cannot say, or say the
+wrong thing, the section is not finished.
+
+**Test (for a section of the reference):** every name in it exists in the code,
+and a reader holding the principle's section beside it can find the code that
+carries the principle out, and every place it does not.

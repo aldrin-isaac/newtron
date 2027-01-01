@@ -79,7 +79,7 @@ run is purely the concurrent SAI load on a cold orchagent.
 Not because cold-deploy was untested — it is the mandated mode. The
 suite runs in lifecycle mode (`newtrun start` deploys the topology
 itself, then runs, then `stop` tears down — `runner.go:250`), and
-DESIGN_PRINCIPLES §42 requires it: "Always start tests on a freshly
+`DESIGN_PRINCIPLES_NEWTRON.md` §42 (`DESIGN_PRINCIPLES.md` §40) requires it: "Always start tests on a freshly
 deployed topology. Prior state corrupts the convergence baseline."
 The howto documents the suite as "~7m on a fresh lab"
 (`docs/newtrun/howto.md:102`), consistent with a cold run.

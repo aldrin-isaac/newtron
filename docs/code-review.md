@@ -26,6 +26,11 @@ than writing new code:
 By default, the scope is the unstaged diff (`git diff`) unless the user
 names a specific commit, branch, or PR.
 
+When the request is to review a feature and names no change, the scope is
+the feature's code as it stands, and the rule below about pre-existing
+issues does not apply, because there is no change to compare with
+(`ai-instructions.md` §9).
+
 ---
 
 ## Review angles

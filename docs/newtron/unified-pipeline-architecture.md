@@ -56,15 +56,16 @@ single pipeline described here.
                                 └−−−−−−−−−−−−−−−−−−−−−−−−−−−−−−−┘
 ```
 
-Three data stores, one pipeline, two authority modes. The Abstract Node
+Three data stores, one pipeline, two authority modes (a third request
+mode, loopback, is topology mode without a device, §3). The Abstract Node
 holds **intent** (what should be configured) and **projection** (the
-CONFIG_DB that intents produce). The Physical Device holds **actual**
-(what exists in Redis). All paths flow through the Abstract Node — there
+CONFIG_DB that the intents, with the node's current specs, produce). The
+Physical Device holds **actual** (what exists in Redis). All paths flow through the Abstract Node — there
 is no direct path between the Abstract Topology and the Physical Device.
 
 **Two authority modes (same pipeline, different intent source):**
-- **Topology mode** (top-down) — topology.json is authoritative. Intents flow down via ReplayStep. Reconcile pushes the projection to the device. Save persists API-authored intents back to topology.json.
-- **Actuated mode** (bottom-up) — device intents are authoritative. Intents flow up via IntentsToSteps + ReplayStep. Mutations are applied incrementally. Save persists device intents to topology.json. Drift guard refuses writes if projection ≠ device.
+- **Topology mode** (top-down) — topology.json is authoritative. Intents flow down via ReplayStep. Reconcile pushes the projection to the device. Save, when a caller asks for it, writes the node's intents to topology.json.
+- **Actuated mode** (bottom-up) — device intents are authoritative. Intents flow up via IntentsToSteps + ReplayStep. Mutations are applied incrementally. Save, when a caller asks for it, writes the device's intents to topology.json. Drift guard refuses writes if projection ≠ device.
 
 **The unified pipeline (inside the Abstract Node):**
 - **render** — every intent change produces entries that update the projection. One mechanism, both modes, all paths.
@@ -75,14 +76,14 @@ is no direct path between the Abstract Topology and the Physical Device.
 - **config method** — API/CLI creates new intents interactively (both modes)
 
 **Write paths out of the Abstract Node (delivery):**
-- **Reconcile** (full) — export entire projection, ReplaceAll to device
+- **Reconcile** (full) — config reload, then export the entire projection and ReplaceAll to device
 - **Reconcile** (delta) — compute drift via DiffConfigDB, apply only drifted entries via ApplyDrift
 - **Apply** (incremental) — write a single ChangeSet to Redis
 
 **Read paths:**
 - **Tree** — read the intent DB, return the intent DAG
 - **Drift** — compare projection against actual CONFIG_DB, return differences
-- **Save** — read the intent DB, persist to topology.json
+- **Save** — read the intent DB, write it to topology.json; runs only when a caller asks
 
 **Reset paths (topology mode only):**
 - **Reload** — discard unsaved changes, rebuild from topology.json
@@ -103,8 +104,14 @@ by replaying intents through config functions. They are not a "shadow" of
 the device, not a cache of Redis, not a copy of anything. They are the
 consequence of what the intents declare.
 
+Replay reads two inputs: the intent records and the node's current specs.
+A record holds the values that are unique to it and refers upward for the
+rest — a definition, the node, the network (`DESIGN_PRINCIPLES.md` §22).
+Each replayed operation looks those values up again in the specs the node
+resolves at the start of the operation (§8, "RebuildProjection").
+
 ```
-Intent DB (NEWTRON_INTENT records)
+Intent DB (NEWTRON_INTENT records)  +  the node's current specs
     │
     │  replay each intent through its config function
     ▼
@@ -123,46 +130,64 @@ Device (Redis CONFIG_DB)
 
 The three data stores:
 - Intent DB = what should exist (primary)
-- Projection = what the intents produce (derived)
+- Projection = what the intents, with the current specs, produce (derived)
 - Device = what actually exists (observed)
-- Drift = projection ≠ device
+- Drift = projection ≠ device (§8 says what this one comparison does not
+  tell apart)
 
-### Intent DB is the decision substrate
+### What operational logic reads
 
-All operational logic reads the intent DB — not the projection.
-Preconditions, idempotency guards, reference counting, membership
-checks, and query methods all read intent records. The projection
-exists for exactly two purposes:
+Operational logic reads the Node's own state — its intent records and its
+projection — and never the device's CONFIG_DB (`DESIGN_PRINCIPLES.md` §1,
+"Provisioning vs operations"). Device initialization, which runs before
+any record exists, is the one exception (§7). The device is read for the drift
+comparison, for verifying a write, and for observing operational state
+(§7); none of those reads decides whether an operation may proceed, other
+than the drift guard's refusal.
+
+The intent records are read for what a record states:
+
+- **Idempotency** — each config method checks `GetIntent(resource)` at the
+  top.
+- **Existence of something an operation made** — `RequireVLANExists`,
+  `RequireVRFExists`, `RequirePortChannelExists` and
+  `RequireACLTableExists` check `GetIntent(resource)`, not `configDB.VLAN`.
+- **Who still uses a shared object** (SAG_GLOBAL, QoS policies, route maps,
+  a VLAN, a VRF) — the reverse operations scan the records for remaining
+  users, not the projection's tables.
+- **Membership queries** (PortChannel members, VRF interfaces) read intent
+  params, not `configDB.PortChannelMember` or `configDB.Interface`.
+- **Query and display methods** (`GetVLAN`, `GetVRF`, `ListVLANs`) build
+  responses from intent records and params.
+
+The projection is read for what no record states, because it is worked out
+at replay or belongs to the platform:
+
+- **Whether a VTEP is configured** — `RequireVTEPConfigured` and
+  `ApplyService` call `configDB.HasVTEP()`. The VTEP's source address is
+  derived from the node's loopback at replay and is in no record.
+- **Ports** — a port's properties and the list of ports come from the
+  projection's `PORT` rows. The rows are registered when the node is built;
+  no intent creates one. The list of port channels is read from the
+  projection too.
+- **BGP peers that come from the node's own definition** —
+  `BGPNeighborExists` checks the records first, then the projected
+  `BGP_NEIGHBOR` rows, because those peers are written by the device
+  baseline and have no record of their own.
+- **The rules of a service's filter at removal** — `RemoveService` takes the
+  rules to delete from the projected `ACL_RULE` rows of that ACL; the rules
+  have no records of their own.
+- **The port list of a service's ACL** — compared with the list worked out
+  from the records, and corrected when the two differ.
+
+The projection has two further uses:
 
 1. **Device delivery** — `ExportEntries()` / `ExportRaw()` for
    Reconcile and Apply
 2. **Drift detection** — comparing expected CONFIG_DB against actual
 
-No operational decision reads the projection. This is not a guideline
-for preconditions alone — it is a universal rule. Every piece of
-information in the projection came from an intent record; reading the
-projection for decisions couples operational logic to SONiC CONFIG_DB
-table structure. Reading intents keeps SONiC knowledge contained to
-two places: config generators (forward path) and schema validation
-(render path).
-
-Concrete consequences:
-- **Preconditions** check `GetIntent(resource)`, not `configDB.VLAN`
-- **Idempotency** checks `GetIntent(resource)` at the top of each
-  config method
-- **Reference counting** (shared resources like SAG_GLOBAL, QoS
-  policies, route maps) scans intents for consumers, not projection
-  tables
-- **Membership queries** (PortChannel members, VRF interfaces) read
-  intent params, not `configDB.PortChannelMember` or
-  `configDB.Interface`
-- **Query/display methods** (`GetVLAN`, `GetVRF`, `ListVLANs`) build
-  responses from intent records and params, not from typed configDB
-  structs
-
 The intent record is the domain-level description. The projection is
-its SONiC-specific rendering. Operational logic speaks domain; only
-the delivery and drift layers speak SONiC.
+its SONiC-specific rendering.
 
 ### Abstract Topology — Abstract Nodes
 
@@ -171,9 +196,12 @@ as the Abstract Node is to the real device. It declares what the network
 *should* look like — which devices exist, what ports they have, and what
 intents (steps) each device should have. It is network-level intent.
 
-`topology.json` is the persistence of the Abstract Topology, just as
-`config_db.json` is the persistence of SONiC configuration. The Abstract
-Topology is the runtime object; `topology.json` is its durable store.
+`topology.json` is the file form of the Abstract Topology. It is a t0
+mechanism: "it is only for bringing a switch to its intended, fully
+recomputed state, in a build or a rebuild" (`docs/newtron-foundation-patterns.md`,
+pattern 7). It can store deployed intent for such rebuilds, as with an
+RMA: a device's records are saved into it when a caller asks (§6). The
+records on the switch remain the authority for a switch in service.
 
 The Abstract Topology contains Abstract Nodes. Each device entry in
 `topology.json` specifies ports and steps. When the topology provisioner
@@ -201,8 +229,8 @@ derived from the Abstract Topology. Actuated operations (`intent tree`,
 reconstructed from device intents.
 
 Same node type, different intent source. The abstraction is the same in
-both cases — the node never holds actual device state. It holds intents
-and their projection.
+both cases — the node does not hold actual device state. It holds intents
+and their projection. (Device initialization is the one exception, §7.)
 
 ### Topology Mode: API-Authored Intents
 
@@ -212,8 +240,8 @@ In topology mode, the same API commands that operate on live devices
 operate on Abstract Nodes instead:
 
 ```
-newtron switch1 --topology evpn setup
-newtron switch1 --topology vlan create --vlan-id 100
+newtron switch1 --topology device setup
+newtron switch1 --topology vlan create 100
 newtron switch1 --topology intent save
 newtron switch1 --topology intent reconcile -x
 ```
@@ -224,23 +252,21 @@ operation does. The handler code is identical in both modes — it calls
 `fn(node)` on whichever node the actor provides. The pipeline is the
 same: Intent → Replay → Render → [Deliver]. Only the Deliver step
 differs: skipped in topology mode (rendering is the point), executed
-in online mode.
+in actuated mode.
 
-This unifies day-1 and day-2 into the same workflow:
+A build and a day-2 change use the same operations
+(`docs/newtron-foundation-patterns.md`, pattern 6). A build starts from the steps in
+`topology.json`, or from an empty abstract node. A day-2 change starts
+from the device's own records. Same API, same commands, different mode.
 
-```
-Create intents (API) → Save (topology.json) → Reconcile (device)
-                                                    │
-                                              API mutations
-                                                    │
-                                              Save (topology.json)
-```
+The pipeline does not prescribe a workflow. When a change is saved to
+`topology.json` is decided by the system that operates over newtron
+(`docs/newtron-foundation-patterns.md`, pattern 2). Nothing in the pipeline saves by
+itself (§6, "Save").
 
-Day-1 starts from an empty abstract node. Day-2 starts from a device's
-existing intents. Same API, same commands, different mode.
-
-**RMA recovery** follows naturally: Reconcile from the saved
-`topology.json` replays intents through the replacement device's profile.
+**A replaced switch** is a rebuild: a full reconcile in topology mode
+replays the steps `topology.json` holds through the replacement device's
+profile. It brings the switch to what was last saved to `topology.json`.
 If the replacement is a different platform, the intents are identical —
 only the rendering differs.
 
@@ -254,17 +280,19 @@ At the node level, data flows through one pipeline:
 Intent → Replay → Render → [Deliver]
 ```
 
-**Node construction** (both topology and online modes):
+**Node construction** (both topology and actuated modes):
 
 1. **Intent source**: Intents come from topology.json steps or device
    NEWTRON_INTENT records.
 2. **Replay**: `IntentsToSteps` → `ReplayStep` calls config methods. Each
-   config method generates entries, writes its intent record, and
-   renders entries into the projection.
+   config method looks up what it needs in the node's current specs,
+   generates entries, writes its intent record, and renders entries into
+   the projection.
 3. **Render**: `render(cs)` validates entries against the schema and
    updates the typed CONFIG_DB tables.
 4. **Deliver** (optional): `cs.Apply(n)` for interactive, `ReplaceAll()`
-   for Reconcile. Skipped during replay — rendering was the point.
+   for a full Reconcile, `ApplyDrift()` for a delta Reconcile. Skipped
+   during replay — rendering was the point.
 
 **Within a single config method**, intent recording and entry generation
 are fused — not sequential pipeline stages. The method-level contract:
@@ -275,56 +303,73 @@ The caller decides what happens with the ChangeSet:
 - **Replay** (`ReplayStep`): ChangeSet discarded. Rendering was
   the point.
 - **Interactive** (`Execute`): `cs.Apply(n)` writes to Redis.
-- **Reconcile**: Full projection delivered via `ReplaceAll()`.
+- **Reconcile**: full — the projection delivered via `ReplaceAll()`;
+  delta — only the differences, via `ApplyDrift()`.
 
 ---
 
 ## 3. Three States, One Pipeline
 
-The node exists in one of three states. The pipeline is the same in all
-three — only the intent source and authority direction differ.
+The node exists in one of three states (`DESIGN_PRINCIPLES.md` §1). The
+pipeline is the same in all three — only the intent source and the
+authority differ. Some code comments still use this document's earlier
+names for them, given in the second column.
 
-| State | Intent source | Authority | Operations |
-|-------|--------------|-----------|------------|
-| **Topology offline** | topology.json | topology → device | Tree, Drift (auto-connects), Reconcile (auto-connects), Save, Reload, Clear, Create/modify intents |
-| **Topology online** | topology.json | topology → device | Tree, Drift, Reconcile, Save, Reload, Clear |
-| **Actuated online** | device NEWTRON_INTENT | device → topology | Tree, Drift, Reconcile (drift repair), Save, Mutate intents (drift guard: refuse if drifted) |
+| State | Earlier name | Intent source | Authority | Operations |
+|-------|--------------|--------------|-----------|------------|
+| **Offline** | topology offline | topology.json | topology.json | Tree, Drift (auto-connects), Reconcile (auto-connects), Save, Reload, Clear, Create/modify intents |
+| **Connected** | topology online | topology.json | topology.json | Drift, Reconcile — for the length of that one call |
+| **Actuated** | actuated online | device NEWTRON_INTENT | the device's own records | Tree, Drift, Reconcile (drift repair), Save, Mutate intents (drift guard: refuse if drifted) |
 
-**Topology offline**: The abstract node is initialized from the
-persisted Abstract Topology (`topology.json`). New intents are created
-via the API against the abstract node's intent DB. Save persists them
-back to `topology.json`. No device connection.
+**Offline**: The abstract node is initialized from the
+Abstract Topology (`topology.json`). New intents are created
+via the API against the abstract node's intent DB. Save, when asked for,
+writes them back to `topology.json`. No device connection.
 
-**Topology online**: The same topology-sourced abstract node, now with
-transport connected. Reconcile delivers the full projection to the
-device. Drift compares projection against device. The topology is
-authoritative — the device should match it.
+**Connected**: The same topology-sourced abstract node, now with
+transport connected. This state exists for a build or a rebuild: Reconcile
+delivers the projection to the device, and Drift compares the projection
+against the device. The device's own intent records are not read. There is
+no drift guard, because a build replaces what the device held. The
+connection is not kept between operations: at the start of the next
+topology-mode operation `ensureTopologyIntent` disconnects the transport,
+so that operations on the abstract node cannot reach the device.
 
-**Actuated online**: The abstract node is initialized from the device's
+**Actuated**: The abstract node is initialized from the device's
 actuated NEWTRON_INTENT records. API mutations create/modify intents
-which are delivered to the device. Save persists the device's current
-intents to `topology.json`, overwriting whatever was previously there.
-The device intents are authoritative — `topology.json` is updated to
-match.
+which are delivered to the device. The device's records are the authority
+on what is deployed. Save, when asked for, writes the device's current
+intents to `topology.json`, replacing that device's steps there.
 
 State transitions:
-- **Topology offline → topology online**: `ConnectTransport` adds the
+- **Offline → connected**: `ConnectTransport` adds the
   wire. Intent DB and projection unchanged. Enables Deliver/Reconcile.
-- **Topology offline → actuated online**: `ensureActuatedIntent` closes
+- **Connected → offline**: `ensureTopologyIntent`, at the start of the next
+  topology-mode operation, calls `DisconnectTransport`. Intent DB and
+  projection unchanged.
+- **Offline → actuated**: `ensureActuatedIntent` closes
   the offline node, creates a new one from device intents. **Guarded**:
   if the topology node has unsaved intents (CRUD mutations not yet
-  persisted via Save), the transition is refused. The user must `intent
-  save --topology` first or the unsaved intents are lost.
-- **Actuated online → topology offline**: `ensureTopologyIntent` closes
-  the online node, creates a new one from `topology.json`. No guard
+  written by Save), the transition is refused. The user must `intent
+  save --topology` first, or `intent reload --topology` to discard them.
+- **Actuated → offline**: `ensureTopologyIntent` closes
+  the actuated node, creates a new one from `topology.json`. No guard
   needed — actuated intents live on the device and survive node
   destruction.
+
+**Request modes.** A request selects how the actor prepares the node with
+`?mode=`: `topology`, `loopback`, or neither, which the code calls `intent`
+and which gives an actuated node. `topology` and `loopback` both give a
+topology-sourced node with the transport disconnected, kept between
+requests so that intents accumulate in it. They differ in two places:
+Reload and Clear are accepted only with `mode=topology`, and the CLI's
+`--loopback` flag always executes, since there is no device to protect.
 
 Node construction:
 
 | Source | Construction |
 |--------|--------------|
-| topology.json | `New()` → `RegisterPort()` → `ReplayStep()` for each step |
+| topology.json | `NewAbstract()` → `RegisterPort()` → `ReplayStep()` for each step |
 | Device intents | `New()` → `ConnectTransport()` → read PORT + NEWTRON_INTENT from `sonic.Device.ConfigDB` → `RegisterPort()` → `IntentsToSteps()` → `ReplayStep()` for each step |
 
 Both paths produce a Node whose intent DB and projection are populated.
@@ -348,6 +393,10 @@ things on the same ChangeSet:
 
 In Redis delivery order, intent records arrive BEFORE config entries
 (because `Prepend`). This means even the wire order is intent-first.
+A removal is the mirror: `deleteIntent` appends the record's delete to the
+ChangeSet, so the record is removed after the entries the operation
+deletes. `deleteIntent` refuses, naming the dependents, when the record
+still has children.
 
 The config generators (`createVlanConfig`, `createSviConfig`, etc.) are
 pure functions — they take parameters and return `[]sonic.Entry`. They have
@@ -370,10 +419,23 @@ the CONFIG_DB entries they describe.
 operations in the same episode can
 read intent state (parent checks, idempotency guards, child enumeration).
 
-Golden rule: every param that affects CONFIG_DB output must be stored
-in the intent record. If it's not in the intent, the reverse operation
-can't find it, and reconstruction produces different state than the
-original operation.
+What a record must hold (`DESIGN_PRINCIPLES.md` §20, §22): every value
+that is unique to the record is stored in it, and every other value it
+needs must be reachable from it — at its one authoritative source, or, for
+cleanup, through the copy the record keeps. Each operation's `OpSpec`
+(`op_registry.go`) declares which params the caller gives and which are
+recorded copies. Replay passes what the operation's `Export` gives — the
+caller params and, for a few operations, a recorded value that cannot be
+worked out again — or every stored param where the operation declares no
+`Export`; a value that comes from a definition is looked up again by the
+operation. `TestOpRoundTrip` runs every operation, exports its record, replays
+it, and requires the same intent DB and projection.
+
+**State today.** The copy a record keeps for cleanup is rewritten from the
+current specs on every projection rebuild, which is before every
+operation. After a definition is edited the copy holds the new value, not
+the value that was deployed, so it does not yet protect a cleanup
+(`DESIGN_PRINCIPLES.md` §22; `DESIGN_PRINCIPLES_NEWTRON.md` §5, §22).
 
 ---
 
@@ -383,39 +445,54 @@ original operation.
 ChangeSet:
 
 ```go
+// Abridged: the bookkeeping of each row's prior fields is left out.
 func (n *Node) render(cs *ChangeSet) error {
-    if err := cs.Validate(); err != nil {  // schema check every entry
+    if err := cs.validate(); err != nil {  // schema check every entry
         return err
     }
     for _, c := range cs.Changes {
-        if c.Type == sonic.ChangeTypeDelete {
+        switch c.Type {
+        case sonic.ChangeTypeDelete:
             n.configDB.DeleteEntry(c.Table, c.Key)
-        } else {
+        case sonic.ChangeTypeReplace:
+            // in-place replace: the row becomes exactly c.Fields
+            n.configDB.DeleteEntry(c.Table, c.Key)
             n.configDB.ApplyEntries([]sonic.Entry{{Table: c.Table, Key: c.Key, Fields: c.Fields}})
+        default: // add / modify
+            // a modify is merged over the row's existing fields first
+            n.configDB.ApplyEntries([]sonic.Entry{{Table: c.Table, Key: c.Key, Fields: fields}})
         }
     }
     return nil
 }
 ```
 
-This runs on every path — replay, interactive, online, offline. It is the
+The projection mirrors what the device will hold
+(`DESIGN_PRINCIPLES.md` §43). An add carries a complete row. A modify is
+delivered as an HSET, which merges into the row, so `render` merges it over
+the row's existing fields. A replace becomes exactly the new fields. For a
+live operation `render` also records each row's prior fields on the change
+(`From`), which `Apply` uses to remove the fields a replace drops.
+
+This runs on every path — replay, interactive, connected, offline. It is the
 single mechanism that keeps the projection in sync with the intent DB.
 
 ### `op()` internals
 
-1. **Precondition check** — reads the intent DB to verify assumptions.
-   Domain checks (`RequireVLANExists`, `RequireVRFExists`,
-   `RequireVTEPConfigured`) check `n.GetIntent(resource)`, not the
-   projection. Shared-resource checks (reference counting, membership)
-   also scan intents. All operational decisions read the intent DB
-   (§1 "Intent DB is the decision substrate").
+1. **Precondition check** — reads the Node's own state to verify
+   assumptions, never the device. Existence checks (`RequireVLANExists`,
+   `RequireVRFExists`) check `n.GetIntent(resource)`.
+   `RequireVTEPConfigured` reads the projection. Shared-resource checks
+   (remaining users, membership) scan intents
+   (§1 "What operational logic reads").
 2. **Generate entries** — calls the config function's `gen()`. Returns
    `[]sonic.Entry`.
 3. **Build ChangeSet** — wraps entries with metadata (device, operation,
    timestamp).
-4. **render(cs)** — calls `cs.Validate()` first (schema checks
+4. **render(cs)** — calls `cs.validate()` first (schema checks
    every entry, rejects invalid before touching projection). Then for each
-   entry: add/modify updates configDB; delete removes from configDB.
+   entry: add/modify updates configDB; replace sets the row to exactly the
+   new fields; delete removes from configDB.
 5. **Returns ChangeSet** — not yet applied to Redis.
 
 After `op()` returns, the caller decides what happens:
@@ -423,7 +500,8 @@ After `op()` returns, the caller decides what happens:
 - **Replay** (`ReplayStep`): nothing more. `render` already updated
   the projection. The ChangeSet is discarded — rendering was the point.
 - **Interactive** (`Execute`): calls `cs.Apply(n)` — Redis HSET/DEL
-  for each entry (entries were pre-validated at render time).
+  for each entry, one at a time in ChangeSet order (entries were
+  pre-validated at render time) — then `cs.Verify(n)`.
 
 ---
 
@@ -442,7 +520,7 @@ func (n *Node) Tree() *spec.TopologyNode
 ```
 
 No device interaction. Works in both modes — intents exist from topology
-replay (offline) or device intent replay (online). Returns the ordered
+replay (topology mode) or device intent replay (actuated mode). Returns the ordered
 intent steps that built the current expected state.
 
 ### Drift
@@ -463,17 +541,23 @@ Actual state is read transiently from Redis, never stored on the Node.
 
 ### Reconcile
 
-Deliver the full projection to the device.
+Bring the device to the projection. One operation with a mode parameter:
+full (below) or delta (next heading).
 
 ```go
-func (n *Node) Reconcile(ctx context.Context) (*ReconcileResult, error)
+func (n *Node) Reconcile(ctx context.Context, opts ReconcileOpts) (*ReconcileResult, error)
 ```
 
+Full mode (`ReconcileOpts{Mode: "full"}`) delivers the whole projection:
+
 1. If not connected: `ConnectTransport(ctx)`
-2. Config reload (best-effort — reset to factory baseline)
+2. Config reload (best-effort — the device reloads its saved
+   `config_db.json`)
 3. `PingWithRetry` — poll Redis until available after reload
-4. Lock
-5. `configDB.ExportEntries()` → `ReplaceAll()` — atomic delivery
+4. Take the device lock directly, without the drift guard — removing drift
+   is Reconcile's purpose
+5. `configDB.ExportEntries()` → `ReplaceAll()` over the owned tables and
+   NEWTRON_INTENT — atomic delivery
 6. SaveConfig → persist to `/etc/sonic/config_db.json`
 7. `EnsureUnifiedConfigMode` → restart bgp if switching to frrcfgd
 8. Unlock
@@ -491,11 +575,11 @@ Factory fields (mac, platform, hwsku) survive because:
 Patch only drifted entries — no config reload, no full rewrite.
 
 ```go
-func (n *Node) Reconcile(ctx context.Context, ReconcileOpts{Mode: "delta"}) (*ReconcileResult, error)
+n.Reconcile(ctx, ReconcileOpts{Mode: "delta"})
 ```
 
 1. If not connected: `ConnectTransport(ctx)`
-2. Lock (bypass drift guard)
+2. Take the device lock directly, without the drift guard
 3. Deliver intent records: `ExportIntentEntries()` → `ReplaceAll(intentEntries, ["NEWTRON_INTENT"])`
 4. Compute drift: `ExportRaw()` vs `GetRawOwnedTables()` → `DiffConfigDB()`
 5. `ApplyDrift(diffs)` — atomic TxPipeline: DEL extras, DEL+HSET missing/modified
@@ -506,33 +590,42 @@ func (n *Node) Reconcile(ctx context.Context, ReconcileOpts{Mode: "delta"}) (*Re
 Delta reconcile avoids the config reload and full table replacement. It is
 appropriate when drift is small and a service disruption from config reload
 is unacceptable. Full reconcile remains the authoritative path for initial
-provisioning, RMA recovery, and resolving deep inconsistencies.
+provisioning, a replaced switch, and resolving deep inconsistencies. No
+promise is made that a reconcile, in either mode, is non-disruptive
+(`docs/newtron-foundation-patterns.md`, pattern 7).
 
 ### Save
 
-Persist the device's current intent DB back to the Abstract Topology.
+Write the node's current intent DB to the Abstract Topology.
 
-Implemented as a composition: `Tree()` on the Node produces the intent
-steps, then `SaveDeviceIntents()` on the TopologyProvisioner persists
-them to `topology.json`. The handler composes these two calls.
+Save runs only when a caller asks for it. newtron writes `topology.json`
+"only when a workflow system asks", and "deciding when a change is saved to
+`topology.json`" belongs to the system operating over newtron
+(`docs/newtron-foundation-patterns.md`, pattern 2). There are two ways to ask:
 
-1. `Tree()` → ordered intent steps (the device's current intent DB)
+- `intent save` — the save handler.
+- `?persist=topology` on a write request — after the operation's function
+  returns without error, `execute()` saves if the node has unsaved intents.
+
+Both run `saveTopologyNow`, a composition: `Tree()` on the Node produces
+the intent steps, then `SaveDeviceIntents()` writes them to
+`topology.json`.
+
+1. `Tree()` → ordered intent steps (the node's current intent DB)
 2. `SaveDeviceIntents(device, steps)` → update topology.json + persist
+   (that device's steps are replaced)
 
-Save is to `topology.json` what SONiC's `config save` is to
-`config_db.json` — it persists runtime state (device intents) to
-durable storage (Abstract Topology) so it survives device replacement.
+A save is how `topology.json` comes to store deployed intent for a
+rebuild, as with an RMA. The two stores have two jobs
+(`docs/newtron-foundation-patterns.md`, pattern 7): the records on the switch
+support changing a switch while it runs and are the authority for a switch
+in service; `topology.json` is used for a build or a rebuild. What a
+rebuild delivers is what was last saved, so intent deployed after the last
+save is not in it.
 
-The Abstract Topology is both the initial intent source and the durable
-intent store. The full lifecycle:
-
-```
-topology.json → Reconcile → Device → API mutations → Save → topology.json
-```
-
-**RMA recovery**: When a device is replaced — possibly with a different
-platform — Reconcile from `topology.json` replays the saved intents
-through the new device's profile. Intents are platform-agnostic ("VLAN
+**A replaced switch**: When a device is replaced — possibly with a different
+platform — a full Reconcile in topology mode replays the steps
+`topology.json` holds through the new device's profile. Intents are platform-agnostic ("VLAN
 100", "VRF CUSTOMER", "service transit on Ethernet0"). The config
 generators produce the correct CONFIG_DB for whatever platform the
 replacement device runs. The intents don't change — only the
@@ -542,7 +635,6 @@ rendering does.
 
 Discard unsaved intent changes, reload from `topology.json`.
 
-Analogous to SONiC's `config reload` (reload from `config_db.json`).
 Destroys the current topology node and rebuilds from the persisted
 Abstract Topology. Any CRUD mutations not yet saved are discarded.
 The `unsavedIntents` flag is naturally false after reconstruction
@@ -600,7 +692,15 @@ Returns error in actuated mode — use reverse operations (`DeleteVLAN`,
 
 All device interaction is layered on top of expected state via a transport
 connection. Device reads are transient — they produce local values, never
-modify the intent DB or projection.
+modify the intent DB or projection. Two reads are not of this kind:
+
+- **An actuated node reads its intent records from the device** — when it is
+  built (`InitFromDeviceIntent`, which also registers the device's `PORT`
+  rows) and again at the start of every operation (`RebuildProjection`).
+  Reading the device's records is what actuation means.
+- **Device initialization** (`ConnectForSetup`) loads the device's CONFIG_DB
+  as its working state. It runs before any intent record exists, and it is
+  the one path on which the projection is loaded from the device.
 
 ### ConnectTransport
 
@@ -617,7 +717,7 @@ state.
 
 | Operation | What it does | Modifies intent DB? | Modifies projection? |
 |-----------|-------------|--------------------|--------------------|
-| **Apply** (`cs.Apply(n)`) | Write ChangeSet to Redis (HSET/DEL) | No | No (already rendered) |
+| **Apply** (`cs.Apply(n)`) | Write ChangeSet to Redis (HSET; HSET + HDEL for an in-place replace; DEL) | No | No (already rendered) |
 | **Verify** (`cs.Verify(n)`) | Re-read from Redis, compare against ChangeSet | No | No |
 | **Drift** (`Drift(ctx)`) | Read actual CONFIG_DB, diff against projection | No | No |
 | **Observe** (`GetRoute`, `CheckBGPSessions`) | Read APP_DB/STATE_DB | No | No |
@@ -635,9 +735,6 @@ Lock acquires a distributed lock (Redis SETNX) for exclusive write access.
 It does NOT refresh the projection from the device — the projection is
 derived from intents, not from Redis.
 
-Lock also performs:
-- Legacy STATE_DB intent migration (reads Redis directly, not projection)
-
 **Transport guard**: Lock, Apply, and Unlock are no-ops when `n.conn == nil`
 (no transport connection exists). This is not a dual code path — it is the
 I/O boundary respecting the absence of a wire. The check is at the I/O
@@ -651,22 +748,46 @@ compute drift between the projection (expected CONFIG_DB derived from the
 device's actuated intents) and the actual device CONFIG_DB. If drift is
 non-empty, Lock returns an error — the write is refused.
 
-Drift means the device no longer matches what its own intents declare.
 Writing new intents on top of a drifted foundation is unsafe: preconditions
 and config generators reason about the projection, but the device doesn't
 match the projection. The new intent would be correct in theory but applied
 to a device that has already diverged.
 
-The resolution is explicit: `Reconcile()` first (pushes the projection to
-the device, eliminating drift), then retry the write. This ensures every
-new intent is applied on a foundation where projection = device reality.
+Drift has two forms, and the way back depends on the form
+(`docs/newtron-foundation-patterns.md`, pattern 2; `DESIGN_PRINCIPLES.md` §21):
+
+- **The switch no longer holds what its own records say it should hold.**
+  It is reconciled: `Reconcile()` first (brings the device to the
+  projection), then retry the write.
+- **A deployed specification was changed**, other than the content of an
+  object that follows the content-hashed approach. The change may be one
+  the operator wants. Forcing the network to reconcile to it can be
+  disruptive, so the guard refuses further writes and the operator decides:
+  `Reconcile()`, and potentially disrupt users, or restore the original
+  definition, after which the projection matches the device again and
+  nothing is written. Restoring it errs on the side of not disrupting the
+  production network.
+
+**State today.** The guard makes one comparison, the projection against
+the device, and the projection is computed from the records and the
+*current* specs. A changed deployed specification therefore moves the
+projection on every switch where it is deployed, and the guard reports it
+as the same drift as a device that was edited. Nothing in the pipeline
+tells the two forms apart, and the refusal names reconcile for both: it
+does not say that a specification changed, or that restoring it is the
+other way out. The content of a content-hashed
+object is not yet left as deployed either: an edited filter moves the
+expected object name for every service that uses it
+(`DESIGN_PRINCIPLES_NEWTRON.md` §21, §25;
+[`spec-diff-design.md`](spec-diff-design.md) describes designs for telling
+the causes apart, none built).
 
 The drift guard applies only in actuated mode because:
-- **Topology offline**: No device exists — nothing to drift from.
-- **Topology online**: Topology is authoritative — Reconcile overwrites
-  the device entirely. Drift is expected and intentional (the device may
+- **Offline**: No device exists — nothing to drift from.
+- **Connected**: This state exists for a build or a rebuild, which replaces
+  what the device held. There is no drift to find (the device may
   not yet match the topology).
-- **Actuated online**: Device intents are authoritative — the device
+- **Actuated**: Device intents are authoritative — the device
   SHOULD match its own intents. Drift is unexpected and must be resolved
   before mutation.
 
@@ -674,14 +795,20 @@ The drift guard applies only in actuated mode because:
 Lock(ctx)
   ├─ if n.conn == nil: return nil (transport guard)
   ├─ Acquire Redis SETNX
-  ├─ Legacy STATE_DB intent migration
-  ├─ if actuated mode:
+  ├─ if actuated mode and the node holds at least one intent record:
   │    ├─ expected := configDB.ExportRaw()
   │    ├─ actual := conn.GetRawOwnedTables(ctx)
   │    ├─ drift := DiffConfigDB(expected, actual, OwnedTables())
-  │    └─ if len(drift) > 0: Unlock() + return error("drift detected, reconcile first")
+  │    └─ if len(drift) > 0: Unlock() + return error("device drifted from intents — reconcile first")
   └─ return nil
 ```
+
+**State today.** The guard is skipped when an actuated node holds no intent
+records, and the rows the device carries are then not compared. This is
+not intended: the guard should run there too. A switch can hold no records
+because someone deleted the `NEWTRON_INTENT` table, and such a switch
+still carries everything that was deployed on it; today a write to it
+proceeds unchecked. The code is not yet changed.
 
 Actor serialization ensures one writer per device. After writes,
 `render(cs)` keeps the projection in sync. External CONFIG_DB edits
@@ -690,34 +817,48 @@ are drift — detected by `Drift()`, fixed by `Reconcile()`.
 ### RebuildProjection — Projection Freshness
 
 Lock does not refresh the projection. Instead, the actor layer calls
-`RebuildProjection(ctx)` in `execute()` — the single entry point for
+`RebuildProjection(ctx)` in `execute()` (through the helper `rebuildNode`,
+which discards the node if the rebuild fails) — the single entry point for
 all operations (reads and writes). This runs BEFORE the operation
 function, ensuring every operation sees fresh, authoritative state.
 
-`RebuildProjection` re-reads NEWTRON_INTENT from the device (when
-connected), creates a fresh configDB, re-registers ports, and replays
-all intents to reconstruct the projection from scratch:
+`RebuildProjection` re-resolves the node's specs, re-reads NEWTRON_INTENT
+from the device (when connected), creates a fresh configDB, re-registers
+ports, and replays all intents to reconstruct the projection from scratch:
 
 ```
 RebuildProjection(ctx)
+  ├─ resolveSpecs()                    ← the node's view of its specs, resolved now
   ├─ if connected: fresh intents := client.GetRawTable("NEWTRON_INTENT")
   ├─ else: intents := configDB.NewtronIntent (keep in-memory)
   ├─ ports := configDB.ExportPorts()
-  ├─ configDB = NewConfigDB()          ← fresh projection
+  ├─ configDB = NewConfigDB()          ← fresh projection, empty intent DB
   ├─ RegisterPort() for each port
-  ├─ configDB.NewtronIntent = intents
   ├─ IntentsToSteps(intents) → topological sort
-  └─ ReplayStep() for each → intent DB + projection rebuilt
+  ├─ ReplayStep() for each → intent DB + projection rebuilt
+  └─ reconcileMemberACLPorts()         ← port lists of service ACLs, from the complete records
 ```
 
-Expected state is derived from intents every time, which is
-correct regardless of what external changes happened on the device.
+The intent DB starts empty and each replayed operation writes its own
+record back. A step whose definition no longer resolves, or whose
+preconditions no longer hold, is skipped and left out of the projection, so
+what the device holds for it shows as drift (`DESIGN_PRINCIPLES.md` §20,
+"Orphaned intents").
+
+A node's view of its specs is resolved at the start of every operation and
+never kept between operations (`DESIGN_PRINCIPLES.md` §7). Expected state
+is therefore derived from the intent records and the current specs every
+time, whatever external changes happened on the device. The drift guard
+section above says what follows when a deployed specification has
+changed.
 
 RebuildProjection is idempotent and safe for both reads and writes.
-For reads, it ensures the projection reflects the latest intents. For
-writes, it ensures preconditions check against authoritative state.
-The drift guard in Lock then compares this authoritative projection
-against the actual device, catching any external CONFIG_DB mutations.
+For reads, it ensures the projection reflects the latest intents and the
+current specs. For writes, it ensures preconditions check against that
+state. The drift guard in Lock then compares this projection against the
+actual device. A difference is an external CONFIG_DB edit, an interrupted
+change, or — State today, above — a deployed specification that
+changed.
 
 ### Execute — Write Path with Dry-Run Support
 
@@ -738,7 +879,8 @@ Execute(ctx, opts, fn)
   │    (dirty projection cleaned by next execute()'s RebuildProjection)
   │
   ├─ if opts.Execute:
-  │    └─ Commit(ctx)         ← cs.Apply(n) → Redis HSET/DEL
+  │    ├─ Commit(ctx)         ← cs.Apply(n) → Redis HSET/DEL, then cs.Verify(n)
+  │    └─ unless opts.NoSave: save the device's configuration (`config save`)
   │
   └─ Unlock()
 ```
@@ -760,32 +902,43 @@ dirty projection.
 | Dry-run | `connectAndExecute` | execute → RebuildProjection → Execute(Lock → snapshot → fn → restore → Unlock) |
 
 All three go through `execute()` — the ONE entry point. Mode dispatch
-(`ensureActuatedIntent` / `ensureTopologyIntent`) happens once in
-`execute()`, not in callers.
+(`ensureActuatedIntent` / `ensureTopologyIntent` /
+`ensureLoopbackIntent`) happens once in `execute()`, not in callers. After
+the operation's function returns without error, `execute()` also runs the
+`?persist=topology` save when the request asked for it (§6, "Save").
 
 ### Crash Recovery via Drift Guard + Reconcile
 
-The drift guard and Reconcile handle every crash scenario:
+The drift guard and Reconcile handle a crash at any point of a write. A
+crash leaves the device short of what its records say, whether the
+interrupted operation was adding entries or removing them:
 
 | Crash scenario | What's on device | InitFromDeviceIntent result | Resolution |
 |---|---|---|---|
 | Intent written, entries partially applied | NEWTRON_INTENT exists, some CONFIG_DB entries | Projection includes intent's entries | Drift guard detects gap → Reconcile pushes full projection |
 | Intent not written (crash before any Redis write) | Nothing changed | Projection unchanged | No drift, no action needed |
 | All entries applied, intent exists (crash before delete) | Full CONFIG_DB entries + intent | Projection matches | No drift — intent was fully applied |
+| Removal interrupted: some entries deleted, the record still present (its delete comes last, §4) | NEWTRON_INTENT exists, some CONFIG_DB entries gone | Projection includes the intent's entries | Drift guard detects gap → Reconcile restores the entries; the removal is then run again |
 
 In every case:
 1. `InitFromDeviceIntent` replays whatever NEWTRON_INTENT records exist
    on the device → projection reflects the declared intents
 2. **Drift guard** in `Lock()` compares projection against actual
    CONFIG_DB → if they differ, Lock refuses writes
-3. **Reconcile** pushes the full projection → device matches intents
-4. If the user wants to undo the partially-applied intent, they call the
-   normal reverse operation (`DeleteVLAN`, `RemoveService`, etc.)
+3. **Reconcile** pushes the full projection → device matches intents.
+   For an interrupted addition this completes it; for an interrupted
+   removal it restores what the removal had deleted
+4. If the user wants to undo the partially-applied intent, or to finish
+   the interrupted removal, they call the normal reverse operation
+   (`DeleteVLAN`, `RemoveService`, etc.)
 
 NEWTRON_INTENT records serve as the persistent state that crash recovery
-needs — they ARE what was applied. The projection derived from these
-intents IS the expected state. Drift detects when device ≠ projection.
-Reconcile fixes it.
+needs — they record which operations are applied to which resources, with
+the values unique to each. The projection derived from these intents and
+the current specs IS the expected state. Drift detects when device ≠
+projection. Reconcile fixes it. (When a deployed specification has changed
+since, the projection is no longer what was applied: see "State today"
+under the drift guard above.)
 
 **Prepend ordering is load-bearing for crash recovery.** `writeIntent`
 uses `cs.Prepend()` to place the NEWTRON_INTENT record before config
@@ -809,12 +962,15 @@ convention — it is a deliberate crash-recovery property:
   records** (entries the device has but the projection doesn't expect)
   → Reconcile removes them.
 
-The two drift kinds carry implicit signal: **missing records** mean an
-intent exists but delivery was incomplete — Reconcile finishes the job.
-**Additional records** mean no intent claims them — Reconcile cleans
-them up. Prepend ordering ensures that a surviving intent always
-accompanies its entries, never the reverse. This eliminates the
-ambiguous case where entries exist without the intent that created them.
+After a crash, the two drift kinds carry implicit signal: **missing
+records** mean an intent exists and its entries do not all — an addition
+that did not finish, or a removal that did not; Reconcile brings the
+entries back to what the record says. **Additional records** mean no
+intent claims them — Reconcile cleans them up. Prepend ordering on a
+write, and the record's delete coming last on a removal (§4), ensure that
+entries on the device are always accompanied by the intent that created
+them. This eliminates the ambiguous case where entries exist without that
+intent.
 
 ---
 
@@ -869,7 +1025,7 @@ validated during intent replay.
 
 ## 10. End-to-End Traces
 
-### Interactive: `newtron -D switch1 vlan create --vlan-id 100`
+### Interactive: `newtron -D switch1 vlan create 100`
 
 ```
 CLI parses command
@@ -880,9 +1036,10 @@ NodeActor.execute(ctx, fn)
   ├─ ensureActuatedIntent(ctx)
   │    └─ InitFromDeviceIntent → intent DB + projection populated
   │
-  ├─ RebuildProjection(ctx)
-  │    └─ Re-read NEWTRON_INTENT from Redis → fresh configDB → ReplayStep each
-  │       (projection now reflects latest device intents)
+  ├─ rebuildNode(ctx) → RebuildProjection(ctx)
+  │    └─ Resolve specs → re-read NEWTRON_INTENT from Redis → fresh configDB
+  │       → ReplayStep each
+  │       (projection now reflects latest device intents and current specs)
   │
   └─ fn() → connectAndExecute → node.Execute(ctx, opts, fn)
        │
@@ -897,7 +1054,7 @@ NodeActor.execute(ctx, fn)
        │    ├─ GetIntent("vlan|100") → nil (not yet created)
        │    │
        │    ├─ op("create-vlan", ...)
-       │    │    ├─ precondition: GetIntent("vlan|100") → nil ✓
+       │    │    ├─ precondition: VLAN ID within 1–4094 ✓
        │    │    ├─ gen(): createVlanConfig(100, opts) → []Entry
        │    │    ├─ buildChangeSet(entries)
        │    │    └─ render(cs) → projection updated
@@ -909,8 +1066,10 @@ NodeActor.execute(ctx, fn)
        │    └─ return ChangeSet
        │
        ├─ if opts.Execute:
-       │    └─ Commit(ctx) → cs.Apply(n) → Redis HSET
-       │       (NEWTRON_INTENT first, then VLAN, VXLAN_TUNNEL_MAP)
+       │    ├─ Commit(ctx) → cs.Apply(n) → Redis HSET
+       │    │    (NEWTRON_INTENT first, then the VLAN's entries)
+       │    │    → cs.Verify(n)
+       │    └─ save the device's configuration (unless opts.NoSave)
        │
        ├─ if dry-run:
        │    └─ RestoreIntentDB(snapshot) → intent DB restored
@@ -933,8 +1092,10 @@ CLI parses command
 NodeActor.execute(ctx, fn)
   │
   ├─ ensureTopologyIntent()
+  │    │    (a topology-sourced node already cached is reused, with its
+  │    │     transport disconnected; otherwise it is built as below)
   │    │
-  │    ├─ New(specs, "switch1", profile, resolved)
+  │    ├─ NewAbstract(src, "switch1", topology, resolver)
   │    │    intent DB = empty, projection = empty
   │    │
   │    ├─ RegisterPort("Ethernet0", fields)
@@ -953,16 +1114,17 @@ NodeActor.execute(ctx, fn)
   │              ├─ sub-operations each: op() → render → projection updated
   │              └─ ChangeSet discarded (replay)
   │
-  ├─ RebuildProjection(ctx)
-  │    └─ no conn → uses in-memory intents → rebuild projection (no-op on
-  │       fresh topology node, but structurally consistent with all paths)
+  ├─ rebuildNode(ctx) → RebuildProjection(ctx)
+  │    └─ Resolve specs → no conn → uses in-memory intents → rebuild
+  │       projection (same result on a fresh topology node, but structurally
+  │       consistent with all paths)
   │
   └─ fn() → Reconcile(ctx)
        │
        ├─ ConnectTransport(ctx) → SSH + Redis (projection unchanged)
        ├─ ConfigReload (best-effort)
        ├─ PingWithRetry
-       ├─ Lock (no drift guard — topology mode)
+       ├─ Take the device lock directly (Reconcile never runs the drift guard)
        ├─ configDB.ExportEntries() → []Entry (pre-validated at render time)
        │    └─ ReplaceAll() → DEL stale + HSET all (MULTI/EXEC atomic)
        ├─ SaveConfig
@@ -981,8 +1143,9 @@ NodeActor.execute(ctx, fn)
   ├─ ensureActuatedIntent(ctx)
   │    └─ InitFromDeviceIntent → intent DB + projection from device intents
   │
-  ├─ RebuildProjection(ctx)
-  │    └─ Re-read NEWTRON_INTENT from Redis → fresh configDB → ReplayStep each
+  ├─ rebuildNode(ctx) → RebuildProjection(ctx)
+  │    └─ Resolve specs → re-read NEWTRON_INTENT from Redis → fresh configDB
+  │       → ReplayStep each
   │       (catches any intents written by other actors since last operation)
   │
   └─ fn() → connectAndRead → Ping(ctx) + Drift(ctx)
@@ -994,81 +1157,35 @@ NodeActor.execute(ctx, fn)
 
 ---
 
-## 11. Deviations from DESIGN_PRINCIPLES
+## 11. Relation to the Design Principles
 
-This architecture is authoritative. The following DESIGN_PRINCIPLES
-assertions are superseded by this document.
+This document traces how the code carries out rules that
+`DESIGN_PRINCIPLES.md` states, and it states the pipeline's own rules: what
+happens, in what order, and through which entry point. It does not
+supersede any principle. `docs/newtron-foundation-patterns.md` stands above both.
+Where this document and a principle differ, stop and resolve the
+difference (`docs/ai-instructions.md` §20). Neither document settles it
+on its own, and work that depends on either waits until the two agree.
 
-### Authority model (Principle 5 "Specs Are Intent; The Device Is Reality")
+| This document | Principle it traces (`DESIGN_PRINCIPLES.md`) |
+|---------------|----------------------------------------------|
+| §1 intent DB and projection; what operational logic reads | §1 The Node; §5 Specs Are Intent; The Intent DB Is Authority |
+| §3 three states | §1 The Node; §2 Three Properties of One Code Path |
+| §4 intent records on the ChangeSet; what a record must hold | §19 Unified Intent Model; §20; §22 What a Record Holds |
+| §5 render and schema validation | §13 Prevent Bad Writes; §43 In-Place Update Is Delivered In Place |
+| §6 drift and reconcile | §21 Expected State Is Derived; §10 Delivery Over Generation |
+| §6 Save, `topology.json` | `docs/newtron-foundation-patterns.md`, patterns 2 and 7 |
+| §7 device I/O | §4 SONiC Is a Database; §14 Verify Your Writes |
+| §8 lock, drift guard, crash recovery | §5; §19; §31 Node as Device Isolation Boundary |
+| §8 RebuildProjection | §7 "The view is derived, never kept"; §20 |
 
-The principle asserts "the device CONFIG_DB is ground reality" and
-"newtron does not fight it or try to reconcile back to spec." The
-architecture inverts this:
+Three places in this document carry a "State today" note, each beside the
+rule the code does not yet meet:
 
-- **Intent DB is primary state.** The projection (expected CONFIG_DB)
-  is derived from intents, not loaded from the device.
-- **Preconditions check intents**, not CONFIG_DB. `RequireVLANExists`
-  calls `GetIntent("vlan|100")`, not `configDB.VLAN`.
-- **Idempotency checks intents.** Each config method checks
-  `GetIntent(resource)` at the top, not CONFIG_DB tables.
-- **A canonical desired state exists**: the projection. The principle's
-  "no single canonical desired state" is replaced by "the projection
-  IS the desired state."
-- **Drift guard refuses writes** when device CONFIG_DB diverges from
-  the projection (actuated mode). The principle's "newtron does not
-  fight external edits" is replaced by "newtron detects external edits
-  and refuses to operate on an inconsistent foundation."
-- **Reconcile overwrites the device** to match the projection. The
-  principle's "Do NOT implement a desired-state reconciler" is replaced
-  by Reconcile as a first-class operation.
-
-The nuance: in actuated mode, intents come FROM the device's own
-NEWTRON_INTENT records. "Intent is reality" means "device intents are
-reality" — not "specs override the device." External CONFIG_DB edits
-are drift from what the device's own intents declare.
-
-### Episodic caching (Principle 34/35)
-
-The spirit of episodic caching is preserved — each operation sees
-fresh state — but the mechanism is `RebuildProjection`:
-
-- Lock acquires the lock only — no configDB refresh.
-- `Ping()` checks connectivity only — no projection overwrite.
-- **`RebuildProjection(ctx)`** in `execute()` provides freshness:
-  re-reads NEWTRON_INTENT from the device (when connected), rebuilds
-  the projection from scratch via intent replay. This runs before
-  every operation — reads and writes alike.
-- The projection is derived from intents, never overwritten from the
-  device.
-
-### Mechanism descriptions
-
-The following DESIGN_PRINCIPLES sections describe the correct intent
-but their mechanism descriptions are superseded:
-
-| Principle | Current mechanism |
-|-----------|-----------------|
-| §1 "The Node" | configDB from intent replay, never from Redis |
-| §2 "Three Properties" | Drift: export projection, transient Redis read, diff |
-| §13 "Prevent Bad Writes" | Validation at `render()` time |
-| §19 "Unified Intent" | On connect, node replays intents via IntentsToSteps + ReplayStep |
-| §20 "On-Device Intent" | Projection IS expected state; no separate generation step |
-| §21 "Reconstruct, Don't Record" | Projection IS expected state from construction |
-
-### Crash recovery (Principle 15, Principle 17, Principle 19)
-
-Crash recovery is structural: NEWTRON_INTENT records ARE the persistent
-state, the drift guard detects inconsistency, Reconcile fixes it.
-
-- **§15 "Never enter a state you can't recover from"**: The safety net
-  is the drift guard, not a pre-operation breadcrumb.
-- **§15 "Structural proof over heuristic detection"**: Lock in actuated
-  mode structurally proves whether projection matches device.
-- **§17 "Operation Granularity"**: Partial completion is handled
-  uniformly by drift guard + Reconcile regardless of granularity.
-- **§19 "Unified Intent Model"**: Intents have two states: they exist
-  in the intent DB or they don't. A partially-applied intent is drift,
-  handled by Reconcile.
+- §4 — the copy a record keeps for cleanup is rewritten at every rebuild.
+- §8, drift guard — the two forms of drift are not told apart, and a
+  content-hashed object is not left as deployed.
+- §8, drift guard — the guard is skipped on a node with no intent records.
 
 ---
 
@@ -1077,17 +1194,19 @@ state, the drift guard detects inconsistency, Reconcile fixes it.
 | Term | Definition |
 |------|-----------|
 | **Abstract Topology** | The topology.json spec — network-level intent declaring what devices, ports, and steps should exist. Container of Abstract Nodes. |
-| **Abstract Node** | A Node whose intent DB and projection are populated from intent replay, not from a device. Created by `NewAbstract()`. Used in both topology and online modes. |
-| **Intent** | A NEWTRON_INTENT record declaring what should be configured |
+| **Abstract Node** | A Node whose intent DB and projection are populated from intent replay, not loaded from a device's CONFIG_DB. Used in both topology and actuated modes (§3, "Node construction"). |
+| **Intent** (intent record) | A NEWTRON_INTENT record: one operation applied to one resource, with the values unique to it. The records on a device are its *deployed intent*; the spec files are the *intent specification* |
 | **Intent DB** | The collection of intents in `configDB.NewtronIntent` |
-| **Projection** | The typed CONFIG_DB tables derived from intent replay |
+| **Projection** | The typed CONFIG_DB tables derived by replaying the intents with the node's current specs. The principles also call it *expected state* or *expected configuration*; the device's CONFIG_DB is the *actual configuration* |
 | **Render** | Update the projection from a ChangeSet (validate + apply entries) |
 | **Replay** | Execute a config function for an intent, producing entries that get rendered |
-| **Drift** | Difference between projection (expected) and device (actual) |
+| **Drift** | Difference between projection (expected) and device (actual). It has two forms with different ways back (§8) |
 | **Reconcile** | Eliminate drift between projection and device. Two modes: **full** (config reload + ExportEntries → ReplaceAll) and **delta** (DiffConfigDB → ApplyDrift, no reload). |
-| **Save** | Persist the device's current intent DB back to `topology.json` — durable intent storage |
-| **Reload** | Discard unsaved topology changes, rebuild from `topology.json` — analogous to SONiC `config reload` |
+| **Save** | Write the node's current intent DB to `topology.json`. Runs only when a caller asks (`intent save`, or `?persist=topology` on a write) |
+| **Reload** | Discard unsaved topology changes, rebuild from `topology.json` — topology mode only |
 | **Clear** | Delete all intents, produce an empty node with ports only — topology mode only |
-| **RebuildProjection** | Re-read intents (from device when connected, from memory when offline), create fresh configDB, replay all intents. Called in `execute()` before every operation |
+| **RebuildProjection** | Re-resolve the node's specs, re-read intents (from device when connected, from memory when offline), create fresh configDB, replay all intents. Called in `execute()` before every operation |
 | **Execute** | Public write entry point: Lock → snapshot → fn → commit-or-restore → Unlock. Supports dry-run via intent snapshot/restore |
+| **Offline / Connected / Actuated** | The three states of a node (§3) |
+| **Loopback mode** | A request mode (`?mode=loopback`): a topology-sourced node with no device connection, for testing configuration offline (§3) |
 | **Transport** | SSH + Redis connection layered on top of expected state |
