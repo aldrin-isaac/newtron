@@ -424,19 +424,8 @@ newtrun: 7 scenarios — 7 passed, 0 failed, 0 errored, 0 skipped (7m0s)
 
 See [`docs/newtrun/howto.md`](docs/newtrun/howto.md) §2 for the full Quick Start (commands to start each server, what `--server` flags mean, how to monitor a running suite).
 
-### What Has Been Validated
-
-Shipped test suites, validated on the free community sonic-vs image:
-
-| Suite | What it tests |
-|-------|---------------|
-| 1node-vs-architecture | Intent DAG, drift detection, reconciliation, dry-run, operational symmetry |
-| 1node-vs-basic | Boot, setup, service-lifecycle, VLAN/VRF, verify-clean, plus actuated-mode projection scenarios |
-| 1node-vs-config | CLI lifecycle: apply/remove/refresh services in loopback mode |
-| 2node-vs-primitive | Disaggregated operations: VLAN/VRF lifecycle, service apply/remove, BGP, LAGs, ACLs, QoS, static routing |
-| 2node-vs-service | Full service lifecycle: provision → health → dataplane → deprovision → verify-clean |
-| 2node-vs-drift | Drift detection and delta reconciliation |
-| 2node-vs-drift-actuated | Actuated mode: intent replay, drift guard, full reconciliation |
+The suites live beside the networks they run on, in
+`networks/<network>/suites/`.
 
 Every platform bug encountered along the way is documented in
 [`docs/rca/`](docs/rca/) — root-cause analyses covering frrcfgd,
