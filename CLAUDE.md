@@ -115,8 +115,9 @@ Key implications:
 - **Preconditions and "already done" checks read the Node's own state** — its intent
   records and its projection — never the device's CONFIG_DB.
 - **Drift guard refuses writes** when the device's owned tables diverge from the
-  projection. (State today: the check is skipped on a device that holds no intent
-  records, which it should not be — reference §21.)
+  projection. A device that holds no intent records, whatever the reason, is
+  rebuilt from `topology.json`, with a reconcile afterwards if rows remain that
+  `topology.json` does not carry; the guard does not run on it (reference §21).
 - **Reconcile removes drift** — delta (`ApplyDrift`, only the differences) or full
   (`ConfigReload` + `ReplaceAll`). No promise is made that a reconcile is
   non-disruptive.
