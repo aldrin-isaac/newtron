@@ -1,4 +1,4 @@
-# newtron foundation patterns (draft 27)
+# newtron foundation patterns (draft 28)
 
 Status: draft for Aldrin's review. Wording improved by Claude from Aldrin's statements, then checked against those statements and tested with readers who had no other knowledge of newtron. `DESIGN_PRINCIPLES.md`, `DESIGN_PRINCIPLES_NEWTRON.md` and `CLAUDE.md` refer to it.
 
@@ -96,6 +96,7 @@ The network must converge to specification. From a lifecycle perspective, the go
 **Two stores with two jobs**
 - `topology.json` is a t0 mechanism: it is only for bringing a switch to its intended, fully recomputed state, in a build or a rebuild. It is a subsystem that newtron offers to orchestrators.
 - The records on the switch support changing a switch while it runs. After an interruption on a switch in service, the switch's records are used; `topology.json` is used only if the situation has reached the level of needing a rebuild.
+- A switch with no records, regardless of why, is rebuilt. If the rebuilt switch still holds things that are unexpected against what `topology.json` carries, a reconcile follows.
 
 **What can change on a deployed service**
 - Some features can be changed while a service stays deployed. These use the content-hashed approach in pattern 8.
@@ -182,3 +183,4 @@ The HTTP API is the one place with a provision for the future: its routes carry 
 - The wording of the two forms of drift in pattern 2; the ruling on which are resisted is Aldrin's.
 - Draft 26 replaced a sentence of Claude's in pattern 2 ("is put back to what it was") with Aldrin's statement of the operator's decision, and added his sentence on convergence at the head of pattern 7. Both are Aldrin's, lightly edited for grammar.
 - Draft 27 changed the title, on Aldrin's word, from "What newtron is — strategic points" to "newtron foundation patterns". The file was renamed to match, and what was cited as "point N" is cited as "pattern N"; citing the items as "patterns" is Claude's reading of the title. No statement changed.
+- Draft 28 added the sentence on a switch with no records to pattern 7 ("Two stores with two jobs"). The statement is Aldrin's, lightly edited for grammar; its place is Claude's.
