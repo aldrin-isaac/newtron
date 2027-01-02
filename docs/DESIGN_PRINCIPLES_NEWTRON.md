@@ -710,10 +710,13 @@ damage. It refuses every ordinary write on the affected devices. It does
 not stop a reconcile, which skips the check and delivers the new rows, and
 the refusal's own text says "reconcile first".
 
-**State today.** `Lock` runs the drift check only when the Node holds at
-least one intent record. It should run without that condition: a device
-whose `NEWTRON_INTENT` table was deleted holds no records, still carries
-what was deployed, and is written to unchecked.
+**A device with no intent records.** `Lock` runs the drift check only when
+the Node holds at least one intent record. A device with none is rebuilt
+from `topology.json`, whatever the reason it has none: a new switch, or a
+deleted `NEWTRON_INTENT` table. If rows remain after the rebuild that
+`topology.json` does not carry, a reconcile removes them. Until
+`setup-device` has written the device record, `writeIntent` refuses every
+other operation, because each record's parents lead to that record.
 
 ## 22. What a Record Holds — Its Own Values, and References Upward
 

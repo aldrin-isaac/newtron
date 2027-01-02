@@ -540,6 +540,12 @@ rebuild the device, or — where a deployed spec was changed —
 decide between reconciling to the change and restoring the original
 definition (§21).
 
+A device that holds no intent records is rebuilt, whatever the reason it
+holds none: it may be new, or its records may have been deleted. The drift
+guard has nothing to compare such a device against, so the path is the
+topology file. If the rebuilt device still holds things the topology file
+does not carry, a reconcile follows.
+
 Different operation types interact with this model differently:
 
 - **Provisioning** is the initial act of establishing device state from

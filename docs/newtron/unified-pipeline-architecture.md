@@ -803,12 +803,15 @@ Lock(ctx)
   └─ return nil
 ```
 
-**State today.** The guard is skipped when an actuated node holds no intent
-records, and the rows the device carries are then not compared. This is
-not intended: the guard should run there too. A switch can hold no records
-because someone deleted the `NEWTRON_INTENT` table, and such a switch
-still carries everything that was deployed on it; today a write to it
-proceeds unchecked. The code is not yet changed.
+**A device with no intent records is rebuilt.** The guard does not run
+when an actuated node holds no intent records: there is nothing to compare
+the device against. Why the device holds none does not matter. It may be a
+new switch, or someone may have deleted the `NEWTRON_INTENT` table. Either
+way the path is a rebuild from `topology.json` (§6). If rows remain after
+the rebuild that `topology.json` does not carry, a reconcile removes them.
+No other change is possible on such a device: every record hangs off the
+device record, so every operation is refused until `setup-device`, the
+first step of a build, has written it.
 
 Actor serialization ensures one writer per device. After writes,
 `render(cs)` keeps the projection in sync. External CONFIG_DB edits
@@ -1179,13 +1182,12 @@ on its own, and work that depends on either waits until the two agree.
 | §8 lock, drift guard, crash recovery | §5; §19; §31 Node as Device Isolation Boundary |
 | §8 RebuildProjection | §7 "The view is derived, never kept"; §20 |
 
-Three places in this document carry a "State today" note, each beside the
+Two places in this document carry a "State today" note, each beside the
 rule the code does not yet meet:
 
 - §4 — the copy a record keeps for cleanup is rewritten at every rebuild.
 - §8, drift guard — the two forms of drift are not told apart, and a
   content-hashed object is not left as deployed.
-- §8, drift guard — the guard is skipped on a node with no intent records.
 
 ---
 
